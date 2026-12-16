@@ -161,6 +161,15 @@ test('gateway end to end', async (t) => {
     let port = gw.port;
     let alice; let bob; let aliceCookie; let bobCookie;
 
+    await t.test('HTTP: health check', async () => {
+        const h = await request(port, 'GET', '/healthz');
+        assert.equal(h.status, 200);
+        assert.deepEqual(JSON.parse(h.body), { ok: true });
+        assert.match(h.headers['cache-control'], /no-store/);
+        assert.equal((await request(port, 'HEAD', '/healthz')).status, 200);
+        assert.equal((await request(port, 'POST', '/healthz')).status, 405);
+    });
+
     await t.test('HTTP: login page, redirect, static files', async () => {
         const root = await request(port, 'GET', '/');
         assert.equal(root.status, 302);
@@ -413,6 +422,19 @@ test('a fatal GameServer error at startup exits nonzero', async (t) => {
     const exit = await gw.exited;
     assert.notEqual(exit.code, 0, gw.output.slice(-1000));
     assert.doesNotMatch(gw.output, /listening on/);
+});
+
+test('an unwritable save dir stops the gateway with a clear message', async (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-gw-rodir-'));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(tmp, 'file'), '');
+    // A path below a regular file cannot be created, whatever the uid (root included).
+    const gw = startGateway({ MU_SAVE_DIR: path.join(tmp, 'file', 'saves'), MU_LOG_DIR: path.join(tmp, 'logs') });
+    gw.ready.catch(() => {});
+    const exit = await gw.exited;
+    assert.equal(exit.code, 1);
+    assert.match(gw.output, /MU_SAVE_DIR \S+ is not writable by uid \S+ \(ENOTDIR\)\. Make that user own it/);
+    assert.doesNotMatch(gw.output, /listening on|\n\s+at /, 'no stack trace');
 });
 
 function tempEnv(prefix, extra = {}) {

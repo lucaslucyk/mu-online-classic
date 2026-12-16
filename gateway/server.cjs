@@ -173,6 +173,19 @@ function readJsonBody(req) {
     });
 }
 
+// Creates `dir` if needed and checks this process can write to it. Under Docker
+// the usual cause of a failure is a ./data folder created by root.
+function ensureWritableDir(name, dir) {
+    try {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.accessSync(dir, fs.constants.W_OK);
+    } catch (e) {
+        const uid = typeof process.getuid === 'function' ? process.getuid() : '?';
+        throw Object.assign(new Error(`${name} ${dir} is not writable by uid ${uid} (${e.code || e.message}). ` +
+            'Make that user own it, for example: sudo chown -R 1000:1000 ./data (Docker, see docs/DOCKER.md)'), { plain: true });
+    }
+}
+
 function isLfsPointer(file) {
     try {
         const fd = fs.openSync(file, 'r');
@@ -232,6 +245,7 @@ function readSecretLine(prompt) {
 
 async function setPasswordCli(name) {
     const cfg = loadConfig();
+    ensureWritableDir('MU_SAVE_DIR', cfg.saveDir);
     const account = auth.canonicalAccount(name);
     if (!account) throw new Error('Account must be 1-10 characters: letters, digits or _');
     const password = await readSecretLine(`New password for ${account}: `);
@@ -246,7 +260,8 @@ async function setPasswordCli(name) {
 
 async function main() {
     const cfg = loadConfig();
-    for (const dir of [cfg.saveDir, cfg.logDir]) fs.mkdirSync(dir, { recursive: true });
+    ensureWritableDir('MU_SAVE_DIR', cfg.saveDir);
+    ensureWritableDir('MU_LOG_DIR', cfg.logDir);
     if (!fs.statSync(cfg.dataDir, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`MU_DATA_DIR ${cfg.dataDir} is not a directory`);
     if (isLfsPointer(path.join(WEB_DIR, 'shell_login.data'))) {
         log('[http] WARNING: web/shell_login.data is missing or a Git LFS pointer; run node web/fetch-assets.cjs');
@@ -468,6 +483,11 @@ async function main() {
         const p = url.pathname;
         const method = req.method;
 
+        // Liveness for Docker/monitoring: no auth, nothing but up or down.
+        if (p === '/healthz' && (method === 'GET' || method === 'HEAD')) {
+            const ok = !shuttingDown && game.healthy();
+            return sendJson(res, ok ? 200 : 503, { ok });
+        }
         if (p === '/api/login' && method === 'POST') return handleLogin(req, res);
         if (p === '/api/logout' && method === 'POST') return handleLogout(req, res);
         if (p === '/api/session' && method === 'GET') {
@@ -718,7 +738,7 @@ if (process.argv[2] === '--set-password') {
     });
 } else {
     main().catch((err) => {
-        log('[gateway] startup failed:', err && err.stack ? err.stack : err);
+        log('[gateway] startup failed:', err && err.plain ? err.message : (err && err.stack) || err);
         process.exit(1);
     });
 }

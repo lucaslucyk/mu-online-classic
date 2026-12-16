@@ -4,7 +4,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Game, serverIp, TICK_STEP_MS, MAX_CATCH_UP_MS } = require('../lib/game.cjs');
+const { Game, serverIp, TICK_STEP_MS, MAX_CATCH_UP_MS, HEALTHY_TICK_AGE_MS } = require('../lib/game.cjs');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const busyWait = (ms) => { const end = Date.now() + ms; while (Date.now() < end); };
@@ -60,6 +60,29 @@ test('an exception from the module marks it dead and reports it once', async () 
     assert.equal(fatals.length, 1);
     assert.equal(g.dead, true);
     assert.throws(() => g._call(() => 1), /dead/);
+});
+
+test('healthy() only while ticking and alive', async () => {
+    const { g } = fakeGame(() => {});
+    assert.equal(g.healthy(), false, 'not ticking yet');
+    g.startTicking();
+    try {
+        await sleep(120);
+        assert.equal(g.healthy(), true);
+        assert.equal(g.healthy(g.lastTickAt + HEALTHY_TICK_AGE_MS), false, 'a stale tick loop is unhealthy');
+    } finally {
+        g.stopTicking();
+    }
+    assert.equal(g.healthy(), false, 'stopped');
+
+    const dead = fakeGame(() => { throw new Error('Aborted(trap)'); });
+    dead.g.startTicking();
+    await sleep(120);
+    try {
+        assert.equal(dead.g.healthy(), false, 'a faulted module is unhealthy');
+    } finally {
+        dead.g.stopTicking();
+    }
 });
 
 test('callbacks cannot re-enter the module', () => {

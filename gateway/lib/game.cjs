@@ -19,6 +19,7 @@ const TICK_STEP_MS = 50;      // largest elapsedMs per SoloServer_Tick call
 const MAX_CATCH_UP_MS = 1000; // game time dropped beyond this after a stall
 const LOG_LINES_PER_SEC = 100;
 const LOG_LINE_MAX = 400;
+const HEALTHY_TICK_AGE_MS = 5000; // healthy() is false when the tick loop did not run for this long
 
 // Rate-limited, de-duplicated sink for module output: LogAdd prints every
 // line twice and a hostile client can make the server log a lot.
@@ -69,6 +70,7 @@ class Game {
         this.dirty = new Set();   // connections with queued outgoing frames
         this.deferred = [];       // work queued by callbacks
         this.tickTimer = null;
+        this.lastTickAt = 0;      // performance.now() of the last tick loop run (or of startTicking)
     }
 
     async start() {
@@ -243,9 +245,11 @@ class Game {
     startTicking() {
         let last = performance.now();
         let pending = 0;
+        this.lastTickAt = last;
         this.tickTimer = setInterval(() => {
             if (this.dead) return;
             const now = performance.now();
+            this.lastTickAt = now;
             pending += now - last;
             last = now;
             if (pending > MAX_CATCH_UP_MS) {
@@ -271,6 +275,11 @@ class Game {
         if (this.tickTimer) clearInterval(this.tickTimer);
         this.tickTimer = null;
     }
+
+    // True while the module is alive and the tick loop ran recently (GET /healthz).
+    healthy(now = performance.now()) {
+        return !this.dead && this.tickTimer !== null && now - this.lastTickAt < HEALTHY_TICK_AGE_MS;
+    }
 }
 
-module.exports = { Game, serverIp, TICK_STEP_MS, MAX_CATCH_UP_MS };
+module.exports = { Game, serverIp, TICK_STEP_MS, MAX_CATCH_UP_MS, HEALTHY_TICK_AGE_MS };
