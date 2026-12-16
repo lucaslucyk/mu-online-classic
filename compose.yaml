@@ -1,8 +1,11 @@
 # MU Online multiplayer server (docs/DOCKER.md).
 #   cp .env.example .env && mkdir -p data && sudo chown 1000:1000 data
-#   docker compose up -d --build                    # gateway only
-#   docker compose --profile tunnel up -d --build   # gateway + Cloudflare Tunnel
+#   docker compose pull && docker compose up -d --no-build        # gateway only, image from GHCR
+#   docker compose --profile tunnel up -d --no-build              # gateway + Cloudflare Tunnel
+#   docker compose up -d --build                                  # fallback: build the image here
 # ${...} values come from .env; the defaults after ":-" apply when a value is unset.
+# docker/deploy.sh (auto-deploy) pins the image it deployed in compose.override.yaml
+# (gitignored), which Compose reads on top of this file.
 
 x-logging: &logging
   driver: json-file
@@ -12,10 +15,15 @@ x-logging: &logging
 
 services:
   gateway:
+    # Built and published by CI (.github/workflows/ci.yml) for arm64 and amd64.
+    # MU_IMAGE_TAG: dev (default, newest dev commit) or sha-<full commit hash>.
+    image: ghcr.io/lucaslucyk/mu-online-classic:${MU_IMAGE_TAG:-dev}
+    # Local fallback only: `docker compose build` / `up --build` build the image
+    # above from this checkout (GameServer wasm from src/server included).
+    # Without --no-build, `up` also builds when the pull fails.
     build:
       context: .
-      target: runtime        # builds the GameServer wasm from src/server too (Dockerfile stage wasm)
-    image: mu-online-classic-gateway:local
+      target: runtime
     restart: unless-stopped
     init: true               # tini as PID 1 passes SIGTERM on: the gateway saves everyone, then exits
     stop_grace_period: 30s

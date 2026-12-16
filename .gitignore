@@ -40,6 +40,9 @@ gateway/saves/
 gateway/logs/
 node_modules/
 
-# Docker deployment (docs/DOCKER.md): local settings and runtime data
+# Docker deployment (docs/DOCKER.md): local settings and runtime data,
+# auto-deploy state and the image tag it pinned (docker/deploy.sh)
 /.env
 /data/
+/.deploy/
+/compose.override.yaml

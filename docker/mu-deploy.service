@@ -1,0 +1,18 @@
+# Template: docker/install-autodeploy.sh fills in @USER@ and @REPO@ and installs
+# it as /etc/systemd/system/mu-deploy.service (docs/DOCKER.md, Auto-deploy).
+[Unit]
+Description=MU Online: deploy the newest dev image from GHCR (docker/deploy.sh)
+Documentation=file://@REPO@/docs/DOCKER.md
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+# The repository owner, in the docker group (systemd adds the user's groups).
+User=@USER@
+WorkingDirectory=@REPO@
+ExecStart=/bin/bash @REPO@/docker/deploy.sh
+# Oneshot units have no start timeout by default; a stuck pull should not block
+# every later run. Long enough for a 220 MB pull on a slow line plus up --wait.
+TimeoutStartSec=30min
+Nice=10

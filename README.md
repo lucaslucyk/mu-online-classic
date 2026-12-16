@@ -341,5 +341,6 @@ Ported, refactored, and architected for WebAssembly, WebGL2, and zero-network si
 ## Multiplayer server with Docker (this fork)
 
 The `dev` branch adds a multiplayer gateway: one shared world for a few players,
-for example on a Raspberry Pi 4B with `docker compose up -d --build`. Setup in
+for example on a Raspberry Pi 4B, which pulls the image GitHub Actions builds
+(`docker compose pull && docker compose up -d --no-build`). Setup in
 [docs/DOCKER.md](docs/DOCKER.md), how it works in [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).

@@ -1,0 +1,15 @@
+# Installed as /etc/systemd/system/mu-deploy.timer by docker/install-autodeploy.sh
+# (docs/DOCKER.md, Auto-deploy). Runs mu-deploy.service 2 minutes after boot and
+# then 2 minutes after each start; a run that is still going is never started twice.
+# No Persistent=: it only applies to OnCalendar= timers, and OnBootSec= already
+# catches up after the Pi was off.
+[Unit]
+Description=Check origin/dev for a new MU Online image every 2 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+RandomizedDelaySec=20s
+
+[Install]
+WantedBy=timers.target
