@@ -4,6 +4,7 @@ Welcome to the documentation folder for **MU Online Solo Classic (Season 0.97k W
 
 ## Guides & References
 
+- **[Multiplayer Server](MULTIPLAYER.md)** — Run one shared world for 4-20 players with the Node gateway (`gateway/`): build, configuration, accounts, backups, Raspberry Pi and Cloudflare Tunnel notes.
 - **[Server Commands Guide](COMMANDS.md)** — Complete manual of all chat commands supported by the GameServer engine:
   - **Player Commands**: Stat allocation (`/str`, `/agi`, `/vit`, `/ene` + automated allocation), resets (`/reset`, `/reset auto`), grand resets (`/grandreset`), PK clearing (`/pkclear`), class evolution (`/evo`), multi-vault switching (`/ware`), fast teleportation (`/move`), inventory cleaner (`/clearinv`), request filtering (`/re`), and guild wars (`/war`, `/soccer`).
   - **Game Master (GM) & Administrator Commands**: Currency adjustments (`/addmoney`, `/submoney`), map moderation (`/gmove`, `/gmoveall`, `/chase`, `/bring`, `/disconnect`), item spawning (`/make`, `/makeset`, `/drop`), monster spawning (`/makemob`), player morphing (`/skin`), and server events (`/fireworks`, `/global`, `/tamastart`).

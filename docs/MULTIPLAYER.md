@@ -1,0 +1,259 @@
+# Multiplayer server (gateway)
+
+The solo build runs the GameServer inside the browser (a Web Worker). The
+multiplayer build runs one shared GameServer for 4-20 players on a small
+machine (for example a Raspberry Pi 4B) and lets browsers connect to it. The
+solo mode is unchanged: `web/` served statically (GitHub Pages, `web/serve.cjs`,
+the desktop app) still uses the in-browser server.
+
+## Architecture
+
+```
+browser (web/index.html + app.js + shell_login.wasm)
+   │  HTTPS: static files, /login.html, /api/login
+   │  WSS /ws: raw MU protocol bytes (C1/C2/C3/C4 frames), binary messages
+   ▼
+Cloudflare (Access, cache) ── Cloudflare Tunnel ── cloudflared on the Pi
+   ▼
+gateway/server.cjs (one Node process, dependency: ws)
+   ├─ HTTP: serves web/, injects window.MU_GATEWAY into index.html
+   ├─ accounts: scrypt hashes in MU_SAVE_DIR/auth/, in-memory sessions (cookie)
+   ├─ WebSocket: one socket = one GameServer player index
+   └─ gateway/dist/muserver-node.wasm (the GameServer, SOLO_MULTIPLAYER=1)
+        ├─ /Data  -> MU_DATA_DIR  (read only)
+        ├─ /saves -> MU_SAVE_DIR  (characters, accounts, warehouse)
+        └─ /logs  -> MU_LOG_DIR   (GameServer logs, one file per day)
+```
+
+- **Client.** When `index.html` is served by the gateway it starts with
+  `window.MU_GATEWAY = {ws, difficulty, account}`. `app.js` then skips the server
+  worker and installs a WebSocket transport behind the same `window.soloBridge`
+  the client wasm already calls. The client is not rebuilt. Without `MU_GATEWAY`,
+  `app.js` behaves exactly as before.
+- **Login.** The browser client always sends account `solo`/`solo`. The real
+  identity comes from the gateway login (`/login.html`): the gateway binds the
+  session's account to the player index (`SoloServer_SetSessionAccount`) before
+  it forwards any frame, and the GameServer ignores the account in the packet.
+- **One session per account.** A new socket for an account ends the previous one
+  first (its character is saved synchronously). The old tab shows "This account
+  is now playing in another window" and does not reconnect (the client's
+  auto-reconnect fails locally) until the page is reloaded. The same applies to
+  the other final close codes: logged out (4000), server full (4002), protocol
+  error (4008) and packet flood (4009).
+- **Framing.** The gateway re-frames each WebSocket message by the MU header
+  lengths and passes one frame at a time to the GameServer. An unknown header,
+  a frame above 2047 bytes, a frame the GameServer rejects, a text message or a
+  packet flood (more than 200 frames/s sustained) closes that socket only.
+- **Ticks.** `SoloServer_Tick` runs every 50 ms with the real elapsed time, split
+  into steps of at most 50 ms. After a stall the missed time is replayed (up to
+  1 s, the rest is dropped and logged), so game timers do not drift.
+- **Saves.** Characters are saved by the GameServer on its own schedule, when a
+  player disconnects, and for everyone on `SIGINT`/`SIGTERM`: shutdown ends each
+  session the normal way (open trades are cancelled, then the character is
+  saved), with `SoloServer_SaveAll` as a fallback; frames that arrive after that
+  are ignored. A crash logs the error and exits with code 1 so systemd restarts
+  the process. It attempts a last save only when the error came from the
+  gateway's own JavaScript: after a fault inside the wasm (trap, abort) the
+  interrupted handler may have left half-applied state, so the last autosave and
+  disconnect saves are kept instead.
+
+The module contract (mounts, exported functions, save files, `GameMaster.txt`)
+is in [gateway/SERVER.md](../gateway/SERVER.md).
+
+## Build the server module
+
+Only needed after changing `src/server`. Needs Emscripten, CMake and Ninja on a
+development machine; the Pi only runs the result.
+
+```sh
+source ~/emsdk/emsdk_env.sh
+gateway/build-server.sh            # -> gateway/dist/muserver-node.{js,wasm}
+```
+
+This does not touch `web/muserver.*` (the solo build).
+
+## Run locally
+
+```sh
+cd gateway
+npm ci                             # installs ws
+npm start                          # http://localhost:8080/
+```
+
+`web/shell_login.data` must be the real 220 MB file, not a Git LFS pointer
+(`git lfs pull` or `node web/fetch-assets.cjs`). Open the page, log in with any
+new account name and password (it is registered on first login), and pick any
+server in the list: every entry goes to the same world.
+
+Tests (unit, client bridge, end to end with two players and a restart, plus the
+GameServer and solo regression tests):
+
+```sh
+cd gateway && npm test
+```
+
+## Configuration (environment variables)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `8080` | HTTP/WebSocket port (`0` = random, printed at startup) |
+| `HOST` | `0.0.0.0` | Bind address. Use `127.0.0.1` when only cloudflared connects |
+| `MU_DATA_DIR` | `src/server/Data` | GameServer data, read only |
+| `MU_SAVE_DIR` | `gateway/saves` | Saves and gateway accounts (gitignored default) |
+| `MU_LOG_DIR` | `gateway/logs` | GameServer logs |
+| `MU_DIFFICULTY` | `0` | 0 Easy, 1 Medium, 2 Hard, 3-5 FUN variants. Fixed for the process |
+| `MU_ALLOW_REGISTER` | `true` | The first login of an unknown account registers it |
+| `MU_MAX_PLAYERS` | `20` | Simultaneous players; more sockets get HTTP 503 |
+| `MU_LOG_DAYS` | `14` | GameServer log files older than this many days are deleted (at startup and daily) |
+| `MU_TRUST_PROXY` | `false` | Use `CF-Connecting-IP`/`X-Forwarded-For` as the client IP (rate limits, logs) and accept `X-Forwarded-Host` in the origin check. Set it only when every request comes through cloudflared |
+
+Gateway output (including filtered GameServer lines) goes to stdout/journald.
+
+## Accounts and game masters
+
+- Account names: 1-10 characters of `A-Z a-z 0-9 _`, case-insensitive (stored
+  lowercase). Passwords: 6-128 characters, stored as scrypt hashes in
+  `MU_SAVE_DIR/auth/<account>.json`.
+- Login limits (IPv6 clients count per /64). Every attempt is counted before
+  the password is checked, so parallel requests cannot get past them:
+  - failures: 5 per account and IP, and 10 per IP, in 15 minutes; a backstop of
+    100 failures per account per hour from all IPs together. A stranger's
+    failures therefore do not lock the owner out;
+  - 30 attempts per IP per minute, successful ones included;
+  - one login at a time per IP and per account (others get HTTP 429);
+  - at most 2 password hashes run at once and 16 wait; beyond that the gateway
+    answers HTTP 503 with `Retry-After` (scrypt shares the libuv threadpool
+    with file serving);
+  - registrations: 5 per IP per hour.
+- To close registration, set `MU_ALLOW_REGISTER=false` after everybody has an
+  account. To create an account or reset a password with registration closed,
+  run the gateway with `--set-password` as the service user and with the same
+  `MU_SAVE_DIR` as the service. It reads the password from the terminal (twice,
+  not echoed) or one line from stdin:
+
+  ```sh
+  sudo -u mu env MU_SAVE_DIR=/srv/mu/saves /usr/bin/node /opt/mu-online-classic/gateway/server.cjs --set-password alice
+  ```
+
+  The characters are kept (they belong to the account name). Sessions already
+  open for the account stay valid until the gateway restarts, so restart it
+  (`sudo systemctl restart mu-gateway`) when the reset is because of a leaked
+  password. Never reset a password by deleting `auth/<account>.json`: with
+  registration on, whoever logs in first with that name would own it.
+- Sessions live in memory (7 days): a restart logs everybody out.
+- Game masters: `MU_SAVE_DIR/GameMaster.txt`, using the lowercase gateway account
+  name. The format is in [gateway/SERVER.md](../gateway/SERVER.md#gamemastertxt).
+  A malformed file stops the server at startup.
+
+## Backups
+
+Everything worth keeping is in `MU_SAVE_DIR`: `account_*.dat`, `char_*.dat`,
+`warehouse_*.dat`, `item_serial.dat`, `GameMaster.txt` and `auth/`. Each file is
+replaced atomically (temp file + rename), so a copy taken while the server runs
+contains no half-written file, but files can be from slightly different moments.
+For a consistent snapshot stop the service first:
+
+```sh
+sudo systemctl stop mu-gateway
+tar czf ~/mu-saves-$(date +%F).tar.gz -C /srv/mu saves
+sudo systemctl start mu-gateway
+```
+
+Never run two gateways on the same `MU_SAVE_DIR`. `MU_LOG_DIR` holds one file
+per log type per day. Each daily file stops growing at 8 MB (a chat flood cannot
+fill the disk; later lines of that day only go to journald), and the gateway
+deletes days older than `MU_LOG_DAYS` (14) at startup and once a day. The worst
+case is about 7 types x 8 MB x 15 days, under 1 GB.
+
+## Raspberry Pi 4B
+
+- Raspberry Pi OS 64-bit. Node 20 or newer is required; the Debian package is
+  older. Install a system-wide Node from NodeSource: it lands in
+  `/usr/bin/node`, which the example unit uses. No native build is needed: the
+  GameServer is wasm. With nvm (or any Node under `/home`) the unit cannot work
+  as shipped: `ExecStart=/usr/bin/node` points at another (or no) Node, and
+  `ProtectHome=true` hides `~/.nvm` from the service. Copy that Node outside
+  `/home` (for example `sudo cp "$(nvm which 20)" /usr/local/bin/node`), set
+  `ExecStart=/usr/local/bin/node ...` and keep `ProtectHome=true`. Check with
+  `sudo -u mu /usr/local/bin/node --version`.
+- Copy the repository (or clone it and fetch `web/shell_login.data`), then run
+  `npm ci --omit=dev` in `gateway/`. `gateway/dist/` comes prebuilt.
+- Put `MU_SAVE_DIR` on an ext4 USB SSD rather than the SD card: saves are
+  synchronous writes on the game thread. Avoid exFAT/NTFS (no atomic rename
+  guarantees). There is no fsync of game saves; keep backups.
+- The gateway does not compress responses. The first visit of each player
+  downloads about 225 MB from the Pi (the service worker caches it afterwards),
+  so a Cloudflare cache in front matters (see below).
+- Example unit: [gateway/mu-gateway.service](../gateway/mu-gateway.service).
+
+```sh
+sudo useradd --system --home /srv/mu --shell /usr/sbin/nologin mu
+sudo mkdir -p /srv/mu/saves /srv/mu/logs && sudo chown -R mu: /srv/mu
+sudo cp gateway/mu-gateway.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now mu-gateway
+journalctl -u mu-gateway -f
+```
+
+`systemctl stop` sends `SIGTERM`: the gateway saves every character, closes
+the sockets and exits with code 0. A crash exits with code 1 and
+`Restart=on-failure` starts it again.
+
+## Cloudflare Tunnel and Access
+
+- Run `cloudflared` on the Pi with an ingress rule to `http://127.0.0.1:8080`,
+  start the gateway with `HOST=127.0.0.1 MU_TRUST_PROXY=1`. Tunnels carry
+  WebSockets without extra settings. Keep the original `Host` header (do not set
+  `httpHostHeader`), because the WebSocket origin check compares `Origin` with
+  `Host`.
+- The session cookie gets the `Secure` flag when the request arrived over HTTPS
+  (`X-Forwarded-Proto: https`).
+- Cloudflare Access can sit in front of the whole hostname (WebSockets and the
+  `/ws` upgrade carry the Access cookie because they are same-origin). The
+  gateway login is still required; it does not read the Access identity yet.
+- Caching: the gateway sends `ETag`/`Last-Modified` on every file, and
+  `Cache-Control: public, max-age=604800` only on URLs whose `?v=`/`?t=` equals
+  the current version (`CACHE_VERSION` in `web/sw.js`, bumped on every deploy).
+  Any other query string gets `no-cache`, so it never becomes a long-lived copy.
+  Cloudflare does not cache `.data` (and some other extensions) by default: add
+  a Cache Rule for the hostname, for example `URI Path ends with ".data" or
+  ".wasm"` -> Eligible for cache, respect origin TTL. Never cache `/`,
+  `/index.html`, `/login.html` or `/api/*` (they are sent with `no-store`).
+- The `.data` and `.wasm` files (the 220 MB pack among them) are only sent to
+  logged-in players (HTTP 401 otherwise), so strangers cannot pull them from the
+  Pi in a loop. The game page and the service worker fetch them same-origin,
+  with the session cookie. A copy that Cloudflare already cached is served to
+  anyone, which costs the Pi nothing.
+- Terms of service: check Cloudflare's current CDN terms before relying on it to
+  deliver the 220 MB pack. They restrict serving a disproportionate amount of
+  large non-HTML content through the CDN on the self-serve plans. For a few
+  friends this is usually unremarkable; for a public server, host
+  `shell_login.data` on object storage meant for it (for example R2).
+
+## Reusing a hostname that served the solo build
+
+If the gateway's hostname once served the solo PWA (`web/` as static files), a
+returning browser still runs that older service worker for its first visit: it
+may show the cached solo page (local saves, no `MU_GATEWAY`) once, until the new
+`sw.js` activates and deletes the old cache; the next navigation is correct.
+Use a fresh hostname for the gateway, or ask such players to reload once (or to
+clear the site data). The gateway does not send `Clear-Site-Data` on the login
+redirect: sessions are in memory, so after every gateway restart each returning
+player arrives logged out, and clearing the cache then would make all of them
+download the 220 MB pack from the Pi again. `"cache"` also does not reliably
+remove the old worker's Cache Storage; `"storage"` would, but it also wipes the
+solo saves kept in IndexedDB.
+
+## Known limits
+
+- The client still shows the six solo realms; all of them join the same world
+  with the server's difficulty (the badge shows it). Changing the list needs a
+  client rebuild (Windows-only build today).
+- The in-game Save/Import/Export buttons are hidden; saves are server-side.
+- Sessions are in memory; a restart logs everybody out. A password change
+  with `--set-password` does not end sessions already open until a restart.
+- A logged-in player can still download the large assets repeatedly (there is
+  no per-player download cap); Cloudflare's cache absorbs repeats of the
+  versioned URLs.
+- Trade is on, but the GameServer's duplicate-serial checks are still stubs
+  (`// shortcut:` comments in `src/server/GameServer/User.cpp`), so item
+  duplication through trade or the warehouse is not detected.

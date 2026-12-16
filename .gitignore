@@ -34,3 +34,8 @@ desktop/node_modules/
 desktop/dist/
 !desktop/build/
 
+
+# Multiplayer gateway runtime data & dependencies
+gateway/saves/
+gateway/logs/
+node_modules/

@@ -1,0 +1,19 @@
+{
+  "name": "mu-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Multiplayer gateway: runs the MU GameServer wasm under Node and serves browser clients over WebSocket",
+  "main": "server.cjs",
+  "license": "SEE LICENSE IN ../LICENSE.md",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.cjs",
+    "build-server": "./build-server.sh",
+    "test": "node --test test/*.test.cjs ../src/server/test/solo_web_target.test.cjs"
+  },
+  "dependencies": {
+    "ws": "^8.23.3"
+  }
+}

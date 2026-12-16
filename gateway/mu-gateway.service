@@ -1,0 +1,37 @@
+# Example systemd unit for the MU Online multiplayer gateway (see docs/MULTIPLAYER.md).
+# Install: sudo cp gateway/mu-gateway.service /etc/systemd/system/ && sudo systemctl enable --now mu-gateway
+[Unit]
+Description=MU Online multiplayer gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mu
+Group=mu
+WorkingDirectory=/opt/mu-online-classic/gateway
+Environment=NODE_ENV=production
+Environment=PORT=8080
+Environment=HOST=127.0.0.1
+Environment=MU_TRUST_PROXY=1
+Environment=MU_DIFFICULTY=1
+Environment=MU_SAVE_DIR=/srv/mu/saves
+Environment=MU_LOG_DIR=/srv/mu/logs
+# Node 20+ installed system-wide (NodeSource puts it in /usr/bin/node). An nvm
+# Node lives under /home, which ProtectHome hides: copy it to /usr/local/bin and
+# point ExecStart there instead (docs/MULTIPLAYER.md, Raspberry Pi 4B).
+ExecStart=/usr/bin/node /opt/mu-online-classic/gateway/server.cjs
+# SIGTERM saves every character and exits 0; a crash exits 1 and is restarted.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=5
+# Hardening: only the save/log directory is writable.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/srv/mu
+
+[Install]
+WantedBy=multi-user.target

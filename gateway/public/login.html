@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MU Online - Log in</title>
+    <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2">
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        background: #08090d url("/preloader_screen_bg.jpg") center / cover no-repeat; color: #e5e7eb;
+      }
+      form {
+        width: min(92vw, 360px); padding: 28px; border-radius: 12px;
+        background: rgba(12, 14, 20, 0.9); border: 1px solid #2a2f3a; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+      }
+      h1 { margin: 0 0 4px; font-size: 22px; color: #f5c96a; letter-spacing: 0.5px; }
+      p.hint { margin: 0 0 20px; font-size: 13px; color: #9ca3af; }
+      label { display: block; margin: 14px 0 6px; font-size: 13px; color: #cbd5e1; }
+      input {
+        width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #374151;
+        background: #111827; color: #f9fafb; font-size: 15px;
+      }
+      input:focus { outline: 2px solid #f5c96a; border-color: transparent; }
+      button {
+        width: 100%; margin-top: 22px; padding: 11px; border: 0; border-radius: 8px; cursor: pointer;
+        background: #c9962e; color: #111; font-weight: 700; font-size: 15px;
+      }
+      button:disabled { opacity: 0.6; cursor: wait; }
+      #error { min-height: 20px; margin: 14px 0 0; font-size: 13px; color: #f87171; }
+    </style>
+  </head>
+  <body>
+    <form id="loginForm" autocomplete="on" novalidate>
+      <h1>MU Online</h1>
+      <p class="hint">Log in to the shared world. A new account name is registered on its first login (if the server allows it).</p>
+      <label for="account">Account</label>
+      <input id="account" name="account" autocomplete="username" maxlength="10" pattern="[A-Za-z0-9_]{1,10}" required autofocus>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" minlength="6" maxlength="128" required>
+      <button id="submit" type="submit">Log in</button>
+      <p id="error" role="alert"></p>
+    </form>
+    <script src="/login.js"></script>
+  </body>
+</html>
