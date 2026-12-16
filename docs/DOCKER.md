@@ -17,6 +17,7 @@ on the Pi still works as a [fallback](#10-building-the-image-on-the-pi-fallback)
 |---|---|
 | `Dockerfile` | Stages `wasm` (GameServer module from `src/server`, Emscripten 7.0.5), `test` (the test suite) and `runtime` (Node 22, gateway, `web/`, `src/server/Data`, the verified 220 MB asset) |
 | `.github/workflows/ci.yml` | On pull requests to `dev`: tests and builds the image for both platforms. On pushes to `dev`: tests, then publishes `:dev` and `:sha-<commit>` |
+| `.github/workflows/pages.yml` | On pushes to `dev` that touch the asset: publishes the 220 MB `web/shell_login.data` on the fork's GitHub Pages site ([Client asset on GitHub Pages](#client-asset-on-github-pages)) |
 | `compose.yaml` | Service `gateway` (image from GHCR, `build:` as local fallback); service `cloudflared` under the `tunnel` profile |
 | `.env.example` | Every setting, with safe defaults. Copy to `.env` (gitignored) |
 | `data/` | Runtime data on the host (gitignored): `data/saves`, `data/logs` |
@@ -56,11 +57,13 @@ on the Pi still works as a [fallback](#10-building-the-image-on-the-pi-fallback)
 A fork starts with the workflows it inherited turned off. Before the first push
 to `dev`, open the fork's **Actions** tab on GitHub and enable workflows;
 otherwise the push runs no CI and nothing is published. That also turns on
-upstream's `deploy.yml` ("Deploy to GitHub Pages", on pushes to `main`), which
-fails on every `git push origin main` (section 8) because this fork has no
-Pages site. Disable it; the file stays unchanged, so `main` still mirrors
-upstream (`-R`: with an `upstream` remote, `gh` would otherwise pick that
-repository):
+upstream's `deploy.yml` ("Deploy to GitHub Pages", on pushes to `main`). A
+repository has only one Pages site, and in this fork it belongs to `pages.yml`
+(the [client asset](#client-asset-on-github-pages)); `deploy.yml` would
+replace it with the solo build on every `git push origin main` (section 8),
+using Git LFS bandwidth for the checkout. Disable it; the file stays unchanged,
+so `main` still mirrors upstream (`-R`: with an `upstream` remote, `gh` would
+otherwise pick that repository):
 
 ```sh
 gh workflow disable "Deploy to GitHub Pages" -R lucaslucyk/mu-online-classic
@@ -193,8 +196,11 @@ gateway does not run the GHCR image yet.
    players (for example their email addresses). The gateway login still applies.
 6. Cache Rule (domain > Caching > Cache Rules): hostname equals your hostname
    **and** URI path ends with `.data` **or** `.wasm` > Eligible for cache, Edge
-   TTL "Use cache-control header if present". This keeps the 220 MB pack off the Pi after
-   the first download. Details and limits in
+   TTL "Use cache-control header if present". With `MU_ASSET_BASE_URL` set
+   ([Client asset on GitHub Pages](#client-asset-on-github-pages)) the 220 MB
+   pack comes from GitHub, and for `.data` the rule only matters on the
+   fallback path; without it, it keeps the pack off the Pi after the first
+   download. Details and limits in
    [MULTIPLAYER.md](MULTIPLAYER.md#cloudflare-tunnel-and-access).
 
 ### MU_TRUST_PROXY and MU_BIND
@@ -213,6 +219,77 @@ gateway port, which is why both defaults go together:
 
 Published Docker ports bypass `ufw`; use `MU_BIND`, not the firewall, to keep the
 port private.
+
+### Client asset on GitHub Pages
+
+The game page, the login and the WebSocket stay on the Pi (same-origin session
+cookie, Cloudflare Access in front, all unchanged); only the 220 MB
+`web/shell_login.data` is downloaded from the fork's GitHub Pages site, so the
+Pi's upload no longer limits how fast players get in.
+
+- **Publishing.** `.github/workflows/pages.yml` runs on pushes to `dev` that
+  change `web/shell_login.data` (the Git LFS pointer), `docker/prepare-asset.cjs`,
+  `web/fetch-assets.cjs` or the workflow itself, and on demand
+  (`gh workflow run pages.yml --ref dev -R lucaslucyk/mu-online-classic`). It
+  checks out without LFS, reads the pointer's sha256 and size, downloads the
+  file with `docker/prepare-asset.cjs` (the same sources and checks as the
+  Docker build; no Git LFS bandwidth) unless the Actions cache already has it
+  for that sha256, verifies it again and deploys the site.
+- **URL layout** (content-addressed: a new asset gets a new URL, so it can be
+  cached forever):
+
+  | URL | Content |
+  |---|---|
+  | `https://lucaslucyk.github.io/mu-online-classic/assets/<sha256>/shell_login.data` | the asset |
+  | `https://lucaslucyk.github.io/mu-online-classic/assets/manifest.json` | `{"oid", "size", "path", "commit"}` of the current asset |
+  | `https://lucaslucyk.github.io/mu-online-classic/` | a short note; there is no game on this site |
+
+- **The gateway.** With `MU_ASSET_BASE_URL` set (`.env`; `.env.example` has
+  `https://lucaslucyk.github.io/mu-online-classic`), the gateway puts
+  `assetUrl` = `<MU_ASSET_BASE_URL>/assets/<sha256>/shell_login.data` and
+  `assetSize` into `window.MU_GATEWAY`. The sha256 is that of the gateway's own
+  copy: the image build records it in `web/shell_login.data.sha256` (not
+  served). Without that file (a gateway run outside Docker) it hashes the file
+  at startup, before it starts listening: a few seconds on a Pi 4, streamed so
+  the process stays responsive. Only `https://` URLs without query or fragment
+  are accepted; anything else stops the gateway at startup with an error
+  naming `MU_ASSET_BASE_URL`. The startup log shows the URL it uses
+  (`game assets for the page: ...`).
+- **The browser.** `web/app.js` loads the pack from `assetUrl` (CORS, no
+  cookies, no referrer, so GitHub does not see your hostname). If that request
+  fails (network error, non-2xx), it downloads the Pi's copy instead; if the
+  download breaks off or ends short, it fetches only the rest from the Pi with a
+  Range request. A successful download from GitHub never touches the Pi's copy.
+  The service worker keeps the GitHub copy in a cache of its own that survives
+  web updates (`CACHE_VERSION` bumps), so returning players download it again
+  only when the asset itself changes. On a first visit, before the service
+  worker controls the page, the page stores its own download in that cache, so
+  each browser downloads the pack from GitHub once.
+- **First deploy.** After pushing this to `dev`, the push runs `pages.yml`
+  (Actions tab, "Pages (client asset)"; about 5 minutes on a cache miss). Check
+  `https://lucaslucyk.github.io/mu-online-classic/assets/manifest.json`: its
+  `oid` must equal the first field of
+  `docker compose exec gateway cat web/shell_login.data.sha256`. Then add the
+  `MU_ASSET_BASE_URL=...` line to `.env` on the Pi (an existing `.env` does not
+  get it from `.env.example`) and run `docker compose up -d --no-build`. In the
+  browser's network panel, `shell_login.data` now comes from `lucaslucyk.github.io`.
+- **Order of deploys.** When the asset changes, `ci.yml` and `pages.yml` run in
+  parallel. Until both are live, the URL the gateway hands out does not exist
+  yet (or any more), and players get the Pi's copy through the fallback.
+- **Turning it off.** Remove or empty `MU_ASSET_BASE_URL` in `.env` and run
+  `docker compose up -d --no-build`: everything comes from the Pi again, as
+  before.
+- **Limits.** GitHub Pages: 1 GB per site, 10 minutes per deploy, and a soft
+  bandwidth limit of 100 GB per month. Pages sends the pack gzip-compressed
+  (about 160 MB on the wire), so that is roughly 600 full downloads (new
+  browsers or asset changes) a month.
+  The workflow's Actions cache entry (220 MB) counts against the repository's
+  10 GB cache, which the Docker build cache of `ci.yml` also uses. The site is
+  public: anyone can download the asset without logging in (it is the same
+  upstream file this repository already publishes through Git LFS, see
+  [LICENSE.md](../LICENSE.md)).
+- **Cloudflare.** The Cache Rule for `.data` (section 4, step 6) is now only
+  needed for the fallback path; keep it for `.wasm` and for when GitHub fails.
 
 ## 5. Operations
 
@@ -329,7 +406,8 @@ then `git push origin dev`. With Emscripten installed,
 
 The push to `dev` runs CI, which publishes the new image; auto-deploy then
 updates the Pi (section 9). If upstream replaced `web/shell_login.data`, CI
-downloads the new file and verifies it against the new pointer.
+downloads the new file and verifies it against the new pointer, and `pages.yml`
+publishes it on GitHub Pages ([Client asset on GitHub Pages](#client-asset-on-github-pages)).
 
 ## 9. Auto-deploy
 

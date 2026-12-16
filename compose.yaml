@@ -38,6 +38,8 @@ services:
       MU_MAX_PLAYERS: ${MU_MAX_PLAYERS:-20}
       MU_LOG_DAYS: ${MU_LOG_DAYS:-14}
       MU_TRUST_PROXY: ${MU_TRUST_PROXY:-true}
+      # Empty: the 220 MB game asset comes from the gateway. Set in .env (.env.example).
+      MU_ASSET_BASE_URL: ${MU_ASSET_BASE_URL:-}
     # The gateway writes only to /data; everything else is read only.
     read_only: true
     tmpfs:

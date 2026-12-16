@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login117';
+const BUILD_VERSION = window.BUILD_VERSION = 'login118';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -746,6 +746,125 @@ window.muInstallAudio = function () {
   };
   var blocked = null; // message once a terminal close was received
 
+  // Game asset pack from a CDN (gateway MU_ASSET_BASE_URL, docs/DOCKER.md
+  // "Client asset on GitHub Pages"). cfg.assetUrl holds the sha256 of the
+  // gateway's own shell_login.data, so both copies have the same bytes.
+  // Module.locateFile (section 6) gives that URL to the file packager in
+  // shell_login.js, and its fetch() of it is answered here: the CDN response,
+  // streamed through; if the CDN fails (network error, non-2xx), the gateway's
+  // copy. If the CDN download breaks off or ends short, the rest comes from the
+  // gateway with a Range request from that offset, so the packager still sees
+  // one complete download and bytes already received are not fetched again.
+  // web/sw.js caches the CDN copy (cache-first, kept across version bumps).
+  var assetSize = Number(cfg.assetSize) || 0;
+  var assetUrl = typeof cfg.assetUrl === 'string' && assetSize > 0 &&
+    /^https:\/\/[^\s"'<>\\]+\/assets\/[0-9a-f]{64}\/shell_login\.data$/.test(cfg.assetUrl) &&
+    typeof ReadableStream === 'function' && typeof Response === 'function' ? cfg.assetUrl : null;
+  if (assetUrl) {
+    var gatewayPackUrl = 'shell_login.data?t=' + BUILD_VERSION; // what locateFile returns without a CDN
+    var baseFetch = window.fetch;
+
+    var packFromGateway = function (offset) {
+      var init = { credentials: 'same-origin' };
+      if (offset > 0) init.headers = { Range: 'bytes=' + offset + '-' };
+      return baseFetch.call(window, gatewayPackUrl, init);
+    };
+
+    var resumingBody = function (reader) {
+      var got = 0;          // bytes passed on to the packager
+      var skip = 0;         // bytes to drop from a gateway answer that ignored the Range header
+      var resumed = false;
+      function resume(why) {
+        if (resumed) return Promise.reject(why);
+        resumed = true;
+        console.warn('[GatewayBridge] game assets from ' + assetUrl + ' stopped at ' + got + ' of ' + assetSize +
+          ' bytes (' + (why && why.message) + '); fetching the rest from this server');
+        reader.cancel().catch(function () { });
+        return packFromGateway(got).then(function (res) {
+          if (res.status === 206) skip = 0;
+          else if (res.status === 200) skip = got;
+          else throw new Error('HTTP ' + res.status + ' from this server');
+          reader = res.body.getReader();
+        });
+      }
+      function step(controller) {
+        return reader.read().then(function (r) {
+          if (r.done) {
+            if (got === assetSize) return controller.close();
+            return resume(new Error('ended early')).then(function () { return step(controller); });
+          }
+          var chunk = r.value;
+          if (skip > 0) {
+            var n = Math.min(skip, chunk.length);
+            skip -= n;
+            chunk = chunk.subarray(n);
+            if (!chunk.length) return step(controller);
+          }
+          if (got + chunk.length > assetSize) throw new Error('game assets are larger than ' + assetSize + ' bytes');
+          got += chunk.length;
+          controller.enqueue(chunk);
+        }, function (err) {
+          if (got === assetSize) return controller.close(); // every byte arrived: nothing to resume (a Range from the end is a 416)
+          return resume(err).then(function () { return step(controller); });
+        });
+      }
+      return new ReadableStream({
+        pull: step,
+        cancel: function (reason) { return reader.cancel(reason); }
+      });
+    };
+
+    // Content-Length: the uncompressed size (the CDN may gzip), for the progress bar.
+    var packHeaders = function () {
+      return { 'Content-Type': 'application/octet-stream', 'Content-Length': String(assetSize) };
+    };
+
+    // A page the service worker does not control yet (first visit) fetches the
+    // pack past web/sw.js, so the worker would download it again for
+    // ENSURE_OFFLINE_PACK. Instead the page stores its own (complete, possibly
+    // resumed) download in the worker's pack cache; muEnsureOfflinePack (section
+    // 4) waits for window.muAssetPackStored, so the worker finds it there.
+    var storePack = function (body) {
+      return window.caches.open('mu-asset-pack').then(function (c) { // PACK_CACHE in web/sw.js
+        return c.put(assetUrl, new Response(body, { status: 200, headers: packHeaders() })).then(function () {
+          return c.keys();
+        }).then(function (keys) {
+          var href = new URL(assetUrl).href;
+          return Promise.all(keys.filter(function (k) { return k.url !== href; }).map(function (k) { return c.delete(k); }));
+        });
+      }).catch(function (err) {
+        console.warn('[GatewayBridge] could not cache the game assets (' + (err && err.message) + ')');
+      });
+    };
+
+    var fetchPack = function () {
+      var sw = navigator.serviceWorker;
+      var uncontrolled = !!(sw && !sw.controller && window.caches);
+      return baseFetch.call(window, assetUrl, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' }).then(function (res) {
+        if (!res.ok || !res.body) {
+          if (res.body) res.body.cancel().catch(function () { });
+          throw new Error('HTTP ' + res.status);
+        }
+        var body = resumingBody(res.body.getReader());
+        if (uncontrolled) {
+          var branches = body.tee(); // both branches share the chunks: no copy of the pack
+          body = branches[0];
+          window.muAssetPackStored = storePack(branches[1]);
+        }
+        return new Response(body, { status: 200, headers: packHeaders() });
+      }).catch(function (err) {
+        console.warn('[GatewayBridge] game assets from ' + assetUrl + ' failed (' + (err && err.message) + '); using this server');
+        return packFromGateway(0);
+      });
+    };
+
+    window.muAssetUrl = assetUrl;
+    window.fetch = function (input) {
+      if (input === assetUrl) return fetchPack();
+      return baseFetch.apply(window, arguments);
+    };
+  }
+
   function wsUrl() {
     return (window.location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + window.location.host + (cfg.ws || '/ws');
   }
@@ -962,16 +1081,25 @@ window.muInstallAudio = function () {
 
   window.muEnsureOfflinePack = function () {
     if (!canUseSw || !navigator.serviceWorker) return;
-    var ctrl = navigator.serviceWorker.controller;
-    if (ctrl) {
-      ctrl.postMessage({ type: 'ENSURE_OFFLINE_PACK' });
-    } else if (navigator.serviceWorker.ready) {
-      navigator.serviceWorker.ready.then(function (reg) {
-        if (reg && reg.active) {
-          reg.active.postMessage({ type: 'ENSURE_OFFLINE_PACK' });
-        }
-      }).catch(function () {});
-    }
+    var msg = { type: 'ENSURE_OFFLINE_PACK' };
+    // Gateway with a CDN copy (section 4w): cache that one, not the gateway's.
+    if (window.muAssetUrl) msg.url = window.muAssetUrl;
+    var send = function () {
+      var ctrl = navigator.serviceWorker.controller;
+      if (ctrl) {
+        ctrl.postMessage(msg);
+      } else if (navigator.serviceWorker.ready) {
+        navigator.serviceWorker.ready.then(function (reg) {
+          if (reg && reg.active) {
+            reg.active.postMessage(msg);
+          }
+        }).catch(function () {});
+      }
+    };
+    // First visit with a CDN copy: the page is storing its download (section 4w,
+    // never rejects); the worker then finds it cached instead of fetching it again.
+    if (window.muAssetPackStored) window.muAssetPackStored.then(send);
+    else send();
   };
 })();
 
@@ -1348,7 +1476,10 @@ var Module = {
       }
     }
   },
-  locateFile: function (path) { return path + `?t=${BUILD_VERSION}`; },
+  locateFile: function (path) {
+    if (path === 'shell_login.data' && window.muAssetUrl) return window.muAssetUrl; // gateway CDN copy (section 4w)
+    return path + `?t=${BUILD_VERSION}`;
+  },
   preRun: [function () {
     var orig = FS.lookupPath;
     function child(node, name) {

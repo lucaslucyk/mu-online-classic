@@ -111,6 +111,7 @@ cd gateway && npm test
 | `MU_MAX_PLAYERS` | `20` | Simultaneous players; more sockets get HTTP 503 |
 | `MU_LOG_DAYS` | `14` | GameServer log files older than this many days are deleted (at startup and daily) |
 | `MU_TRUST_PROXY` | `false` | Use `CF-Connecting-IP`/`X-Forwarded-For` as the client IP (rate limits, logs) and accept `X-Forwarded-Host` in the origin check. Set it only when every request comes through cloudflared |
+| `MU_ASSET_BASE_URL` | empty | `https://` base URL of a copy of `web/shell_login.data` at `<url>/assets/<sha256>/shell_login.data` (published by `.github/workflows/pages.yml`). Browsers download the 220 MB pack from there and fall back to this server when it fails. Empty: everything comes from this server. Anything but an `https://` URL stops the gateway at startup. See [DOCKER.md](DOCKER.md#client-asset-on-github-pages) |
 
 Gateway output (including filtered GameServer lines) goes to stdout/journald.
 `GET /healthz` answers 200 `{"ok":true}` while the GameServer module is alive and
@@ -228,6 +229,9 @@ the sockets and exits with code 0. A crash exits with code 1 and
   a Cache Rule for the hostname, for example `URI Path ends with ".data" or
   ".wasm"` -> Eligible for cache, respect origin TTL. Never cache `/`,
   `/index.html`, `/login.html` or `/api/*` (they are sent with `no-store`).
+- With `MU_ASSET_BASE_URL` set, the 220 MB pack comes from that site (GitHub
+  Pages) and the `.data` part of the Cache Rule only serves the fallback path
+  ([DOCKER.md](DOCKER.md#client-asset-on-github-pages)).
 - The `.data` and `.wasm` files (the 220 MB pack among them) are only sent to
   logged-in players (HTTP 401 otherwise), so strangers cannot pull them from the
   Pi in a loop. The game page and the service worker fetch them same-origin,

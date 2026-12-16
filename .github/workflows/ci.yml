@@ -2,8 +2,8 @@
 # what this publishes (docker/deploy.sh); it builds and tests nothing itself.
 #   pull_request to dev: test suite, then the image for arm64 and amd64; nothing is pushed
 #   push to dev:         test suite, then publish ghcr.io/<owner>/<repo>:dev and :sha-<commit>
-# deploy.yml (GitHub Pages, branch main) is separate and untouched; disable it in
-# the fork, which has no Pages site (docs/DOCKER.md, section 2).
+# deploy.yml (upstream's solo build on GitHub Pages, branch main) is untouched but
+# disabled in the fork; pages.yml owns the fork's Pages site (docs/DOCKER.md, section 2).
 name: CI
 
 on:

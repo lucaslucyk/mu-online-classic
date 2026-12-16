@@ -445,6 +445,53 @@ function tempEnv(prefix, extra = {}) {
 
 const countBy = (xs) => xs.reduce((m, x) => { m[x] = (m[x] || 0) + 1; return m; }, {});
 
+test('MU_ASSET_BASE_URL: the page gets the CDN URL of the asset', async (t) => {
+    const packFile = path.join(proto.REPO_DIR, 'web', 'shell_login.data');
+    const pack = fs.readFileSync(packFile);
+    if (pack.subarray(0, 40).toString('latin1').startsWith('version https://git-lfs.github.com/spec')) {
+        t.skip('web/shell_login.data is a Git LFS pointer here');
+        return;
+    }
+    const sha256 = require('node:crypto').createHash('sha256').update(pack).digest('hex');
+    const { tmp, env } = tempEnv('mu-gw-asset-', { MU_ASSET_BASE_URL: 'https://cdn.example/mu-online-classic/' });
+    const gw = startGateway(env);
+    t.after(async () => {
+        if (gw.proc.exitCode === null) await gw.stop('SIGKILL');
+        fs.rmSync(tmp, { recursive: true, force: true });
+    });
+    await gw.ready;
+    const l = await login(gw.port, 'carol', 'carol-pass');
+    assert.equal(l.status, 200);
+    const idx = await request(gw.port, 'GET', '/', { headers: { Cookie: l.cookie } });
+    assert.equal(idx.status, 200);
+    const assetUrl = `https://cdn.example/mu-online-classic/assets/${sha256}/shell_login.data`;
+    assert.ok(idx.body.toString().includes(`window.MU_GATEWAY={"ws":"/ws","difficulty":0,"account":"carol","assetUrl":"${assetUrl}","assetSize":${pack.length}}`),
+        idx.body.toString().slice(0, 600));
+    assert.match(gw.output, /game assets for the page: https:\/\/cdn\.example\//);
+    // The gateway copy stays available (the fallback).
+    const range = await request(gw.port, 'GET', `/shell_login.data?t=${CACHE_VERSION}`, { headers: { Cookie: l.cookie, Range: 'bytes=0-3' } });
+    assert.equal(range.status, 206);
+    // 404 either way here (no sidecar outside the Docker image); the rule itself is
+    // isSidecar in test/asset.test.cjs.
+    assert.equal((await request(gw.port, 'GET', '/shell_login.data.sha256', { headers: { Cookie: l.cookie } })).status, 404);
+    assert.equal((await gw.stop('SIGTERM')).code, 0);
+});
+
+test('an MU_ASSET_BASE_URL that is not a plain https:// URL stops the gateway', async (t) => {
+    const { tmp, env } = tempEnv('mu-gw-badasset-');
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const bad = ['http://cdn.example/mu', 'garbage', 'cdn.example/mu', 'ftp://cdn.example/mu', 'https://cdn.example/mu?v=1',
+        'https://cdn.example/mu#x', 'https://user:pw@cdn.example/mu', 'https://', 'https:// cdn.example'];
+    await Promise.all(bad.map(async (value) => {
+        const gw = startGateway({ ...env, MU_ASSET_BASE_URL: value });
+        gw.ready.catch(() => {});
+        const exit = await gw.exited;
+        assert.equal(exit.code, 1, `${value}: ${gw.output}`);
+        assert.match(gw.output, /MU_ASSET_BASE_URL must be an https:\/\/ URL/, value);
+        assert.doesNotMatch(gw.output, /listening on|\n\s+at /, `${value}: no stack trace`);
+    }));
+});
+
 test('login limits hold under parallel requests', async (t) => {
     const { tmp, env } = tempEnv('mu-gw-limits-', { MU_TRUST_PROXY: '1' });
     const gw = startGateway(env);

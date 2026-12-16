@@ -7,6 +7,8 @@
 //   fetch-assets.cjs, then checks its sha256 and size against the pointer.
 // - Real file (a clone with git-lfs): only checks that it is larger than 100 MB.
 // Any mismatch exits nonzero, which fails the image build.
+// Then writes <shell_login.data>.sha256 ("<sha256> <size>"): the gateway builds
+// the MU_ASSET_BASE_URL asset URL from it (gateway/lib/asset.cjs).
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -33,6 +35,10 @@ function sha256(file) {
     return hash.digest('hex');
 }
 
+function writeSidecar(file, hash, size) {
+    fs.writeFileSync(`${file}.sha256`, `${hash} ${size}\n`);
+}
+
 const [assetArg, fetchArg] = process.argv.slice(2);
 if (!assetArg || !fetchArg) fail('usage: node prepare-asset.cjs <shell_login.data> <fetch-assets.cjs>');
 const asset = path.resolve(assetArg);
@@ -50,6 +56,7 @@ if (!head.startsWith(LFS_MAGIC)) {
     // shortcut: without the pointer there is no hash to compare; size is the only check.
     if (size <= MIN_REAL_SIZE) fail(`${asset} is ${size} bytes: neither a Git LFS pointer nor the real asset`);
     console.log(`[prepare-asset] real file already present (${size} bytes)`);
+    writeSidecar(asset, sha256(asset), size);
     process.exit(0);
 }
 
@@ -69,4 +76,5 @@ const gotSize = fs.statSync(asset).size;
 if (gotSize !== want.size) fail(`size mismatch: got ${gotSize}, pointer says ${want.size}`);
 const gotHash = sha256(asset);
 if (gotHash !== want.sha256) fail(`sha256 mismatch: got ${gotHash}, pointer says ${want.sha256}`);
+writeSidecar(asset, gotHash, gotSize);
 console.log('[prepare-asset] OK: size and sha256 match the pointer');

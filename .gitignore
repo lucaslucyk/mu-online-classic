@@ -46,3 +46,6 @@ node_modules/
 /data/
 /.deploy/
 /compose.override.yaml
+
+# sha256 sidecar that docker/prepare-asset.cjs writes next to the asset
+web/shell_login.data.sha256

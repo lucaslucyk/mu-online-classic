@@ -67,13 +67,16 @@ RUN npm ci --omit=dev --no-audit --no-fund \
 # ETag (size + mtime) and Last-Modified (used by If-Range) change with the content.
 # shortcut: the derived mtime is not monotonic; a client that revalidates with
 # If-Modified-Since alone (no If-None-Match; browsers send both) may keep an old pack.
+# prepare-asset.cjs also writes /assets/shell_login.data.sha256 (sha256 and size,
+# read by the gateway for MU_ASSET_BASE_URL). It stays out of /out, so the asset
+# layer keeps its digest; the runtime stage copies it separately.
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS assets
 WORKDIR /assets
 COPY docker/prepare-asset.cjs web/fetch-assets.cjs web/shell_login.data ./
 RUN node prepare-asset.cjs shell_login.data fetch-assets.cjs \
     && mkdir -p /out/app/web \
     && mv shell_login.data /out/app/web/ \
-    && t=$((0x$(sha256sum /out/app/web/shell_login.data | cut -c1-7))) \
+    && t=$((0x$(cut -c1-7 shell_login.data.sha256))) \
     && find /out -exec touch -h -d "@$t" {} +
 
 # (d) Test suite (npm test) against the module from (a). Not part of the
@@ -119,6 +122,8 @@ COPY src/server/Data src/server/Data
 COPY --exclude=**/shell_login.data* web/ web/
 # Fails the build if the copy above replaced the verified asset (e.g. with a pointer).
 RUN node -e "if (require('fs').statSync('web/shell_login.data').size <= 100 * 1024 * 1024) { console.error('web/shell_login.data is not the verified asset (COPY --exclude did not apply?)'); process.exit(1); }"
+# sha256 of the asset for MU_ASSET_BASE_URL (gateway/lib/asset.cjs); never served.
+COPY --from=assets /assets/shell_login.data.sha256 web/
 COPY --from=wasm /out/ gateway/dist/
 COPY LICENSE.md ./
 COPY gateway/package.json gateway/server.cjs gateway/

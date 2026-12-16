@@ -9,6 +9,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { WebSocketServer, WebSocket } = require('ws');
 
+const { parseAssetBaseUrl, assetUrl, assetId, isSidecar } = require('./lib/asset.cjs');
 const auth = require('./lib/auth.cjs');
 const { FrameSplitter, MAX_CLIENT_FRAME } = require('./lib/framing.cjs');
 const { Game } = require('./lib/game.cjs');
@@ -53,6 +54,9 @@ function loadConfig() {
         // Behind cloudflared every request comes from 127.0.0.1: trust
         // CF-Connecting-IP / X-Forwarded-* only when this is set.
         trustProxy: envBool('MU_TRUST_PROXY', false),
+        // Empty: the page loads web/shell_login.data from this server. Set: from
+        // <url>/assets/<sha256>/shell_login.data (lib/asset.cjs), the gateway copy as fallback.
+        assetBaseUrl: parseAssetBaseUrl(process.env.MU_ASSET_BASE_URL),
     };
 }
 
@@ -263,8 +267,22 @@ async function main() {
     ensureWritableDir('MU_SAVE_DIR', cfg.saveDir);
     ensureWritableDir('MU_LOG_DIR', cfg.logDir);
     if (!fs.statSync(cfg.dataDir, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`MU_DATA_DIR ${cfg.dataDir} is not a directory`);
-    if (isLfsPointer(path.join(WEB_DIR, 'shell_login.data'))) {
+    const packFile = path.join(WEB_DIR, 'shell_login.data');
+    const packMissing = isLfsPointer(packFile);
+    if (packMissing) {
         log('[http] WARNING: web/shell_login.data is missing or a Git LFS pointer; run node web/fetch-assets.cjs');
+    }
+    // MU_ASSET_BASE_URL: the URL needs the pack's sha256. Started here, awaited
+    // before listening, so hashing (no sidecar file) overlaps the GameServer startup.
+    let packConfig = null; // { assetUrl, assetSize } for window.MU_GATEWAY
+    let packPending = Promise.resolve(null);
+    if (cfg.assetBaseUrl && packMissing) {
+        log('[http] WARNING: MU_ASSET_BASE_URL is not used while web/shell_login.data is not the real file');
+    } else if (cfg.assetBaseUrl) {
+        packPending = assetId(packFile).catch((err) => {
+            log(`[http] WARNING: cannot hash web/shell_login.data (${err.message}); MU_ASSET_BASE_URL is not used`);
+            return null;
+        });
     }
 
     const cacheVersion = readCacheVersion();
@@ -349,7 +367,7 @@ async function main() {
             return;
         }
         const html = await fs.promises.readFile(path.join(WEB_DIR, 'index.html'), 'utf8');
-        const config = JSON.stringify({ ws: '/ws', difficulty: cfg.difficulty, account: session.account }).replace(/</g, '\\u003c');
+        const config = JSON.stringify({ ws: '/ws', difficulty: cfg.difficulty, account: session.account, ...packConfig }).replace(/</g, '\\u003c');
         // Gateway mode: app.js reads window.MU_GATEWAY; the solo save buttons do not apply.
         const inject = `<script>window.MU_GATEWAY=${config};</script>` +
             '<style>#muBtnSave,#muBtnImport,#muBtnExport{display:none!important}</style>';
@@ -507,6 +525,8 @@ async function main() {
         const file = resolvePath(WEB_DIR, p);
         const found = file && (await statInside(WEB_DIR, file));
         if (!found) return sendText(res, 404, '404 Not Found');
+        // web/shell_login.data.sha256 (Docker image) is for the gateway only.
+        if (isSidecar(found.file)) return sendText(res, 404, '404 Not Found');
         // Other spellings of /index.html (/index.html/, /%69ndex.html): same rules, never raw.
         if (found.file === indexFile) return serveIndex(req, res);
         // The large game assets only go to logged-in players (the service worker
@@ -722,6 +742,12 @@ async function main() {
     }
     process.on('SIGINT', () => shutdown('SIGINT'));
     process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+    const pack = await packPending;
+    if (pack) {
+        packConfig = { assetUrl: assetUrl(cfg.assetBaseUrl, pack.sha256), assetSize: pack.size };
+        log(`[http] game assets for the page: ${packConfig.assetUrl} (${pack.size} bytes, sha256 from ${pack.source}); fallback: this server`);
+    }
 
     await new Promise((resolve, reject) => {
         server.once('error', reject);

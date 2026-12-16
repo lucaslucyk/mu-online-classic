@@ -1,7 +1,9 @@
 'use strict';
 // Runs web/app.js in a VM with a stub DOM to check both bridges:
 // - gateway mode (window.MU_GATEWAY set): WebSocket transport, no server worker;
-// - solo mode (no MU_GATEWAY): the Web Worker bridge, as before.
+// - solo mode (no MU_GATEWAY): the Web Worker bridge, as before;
+// - the game asset pack from a CDN (MU_GATEWAY.assetUrl) with the gateway's copy as fallback,
+//   and its caching by the page and web/sw.js (also run in a VM).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -10,6 +12,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const APP_JS = fs.readFileSync(path.resolve(__dirname, '..', '..', 'web', 'app.js'), 'utf8');
+const SW_JS = fs.readFileSync(path.resolve(__dirname, '..', '..', 'web', 'sw.js'), 'utf8');
+const BUILD_VERSION = /const BUILD_VERSION = window\.BUILD_VERSION = '([^']+)'/.exec(APP_JS)[1];
 
 class FakeWebSocket {
     constructor(url) {
@@ -41,13 +45,14 @@ FakeWebSocket.OPEN = 1;
 FakeWebSocket.CLOSING = 2;
 FakeWebSocket.CLOSED = 3;
 
-function loadApp({ gateway, sessionStatus = 200 }) {
+// `assetFetch(url, init)` answers every fetch but /api/session (the asset tests).
+function loadApp({ gateway, sessionStatus = 200, assetFetch, navigator = {}, caches }) {
     FakeWebSocket.instances = [];
     const workers = [];
     const fetches = [];
     const sandbox = {
         console: { log() {}, warn() {}, error() {} },
-        setTimeout, clearTimeout, setInterval, clearInterval, URLSearchParams, Uint8Array, Promise,
+        setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams, Uint8Array, Promise, ReadableStream, Response,
         location: { protocol: 'https:', host: 'mu.example.org', hostname: 'mu.example.org', search: '', replace(u) { sandbox.redirectedTo = u; }, reload() { sandbox.reloaded = true; } },
         document: {
             readyState: 'complete',
@@ -56,16 +61,21 @@ function loadApp({ gateway, sessionStatus = 200 }) {
             addEventListener() {},
             hasFocus: () => true,
         },
-        navigator: {},
+        navigator,
         localStorage: { getItem: () => null, setItem() {} },
         WebSocket: FakeWebSocket,
         Worker: class { constructor(url) { this.url = url; this.posted = []; workers.push(this); } postMessage(m) { this.posted.push(m); } },
-        fetch: (url) => { fetches.push(url); return Promise.resolve({ status: sessionStatus, ok: sessionStatus === 200 }); },
+        fetch: (url, init) => {
+            fetches.push(url);
+            if (assetFetch && url !== '/api/session') return assetFetch(url, init);
+            return Promise.resolve({ status: sessionStatus, ok: sessionStatus === 200 });
+        },
         addEventListener() {},
     };
     sandbox.window = sandbox;
     sandbox.window.location = sandbox.location;
     if (gateway) sandbox.MU_GATEWAY = gateway;
+    if (caches) sandbox.caches = caches;
     vm.createContext(sandbox);
     vm.runInContext(APP_JS, sandbox, { filename: 'app.js' });
 
@@ -196,7 +206,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login117$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login118$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);
@@ -206,4 +216,251 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     assert.deepEqual(workers[0].posted.slice(1).map((m) => m.action), ['SWITCH_REALM', 'CONNECT_PLAYER']);
     assert.equal(workers[0].posted[1].payload.mode, 3);
     assert.equal(FakeWebSocket.instances.length, 0, 'solo never opens a WebSocket');
+});
+
+// ── Game asset pack from a CDN (MU_GATEWAY.assetUrl) ──────────────────────
+
+const PACK = Uint8Array.from({ length: 300 }, (_, i) => (i * 7 + 3) & 0xFF);
+const CDN_URL = `https://cdn.example/mu/assets/${'ab'.repeat(32)}/shell_login.data`;
+const GATEWAY_PACK = `shell_login.data?t=${BUILD_VERSION}`;
+const WITH_CDN = { ws: '/ws', assetUrl: CDN_URL, assetSize: PACK.length };
+
+// A response streaming `bytes` in 100-byte chunks; `failAfter` chunks, then a
+// network error; `cut` chunks, then a clean (early) end.
+function packResponse(bytes, { status = 200, failAfter = -1, cut = -1 } = {}) {
+    const chunks = [];
+    for (let i = 0; i < bytes.length; i += 100) chunks.push(bytes.slice(i, i + 100));
+    let i = 0;
+    return new Response(new ReadableStream({
+        pull(c) {
+            if (i === failAfter) return c.error(new TypeError('network error'));
+            if (i === cut || i >= chunks.length) return c.close();
+            c.enqueue(chunks[i++]);
+        },
+    }), { status });
+}
+
+// Fetch stand-in for the CDN and the gateway; records every call.
+function packFetch({ cdn, gateway = () => packResponse(PACK) }) {
+    const calls = [];
+    const fetchFn = (url, init) => {
+        calls.push({ url, init });
+        if (url === CDN_URL) return cdn(init);
+        if (url === GATEWAY_PACK) return Promise.resolve(gateway(init));
+        return Promise.reject(new Error(`unexpected fetch ${url}`));
+    };
+    return { calls, fetchFn };
+}
+
+// What the file packager in shell_login.js does: fetch(locateFile('shell_login.data')), read it all.
+async function loadPack(sandbox) {
+    const res = await sandbox.fetch(sandbox.Module.locateFile('shell_login.data', ''));
+    assert.equal(res.ok, true);
+    return { res, bytes: new Uint8Array(await res.arrayBuffer()) };
+}
+
+test('gateway mode with assetUrl: the pack comes from the CDN only', async () => {
+    const { calls, fetchFn } = packFetch({ cdn: () => Promise.resolve(packResponse(PACK)) });
+    const { sandbox } = loadApp({ gateway: WITH_CDN, assetFetch: fetchFn });
+    assert.equal(sandbox.Module.locateFile('shell_login.data', ''), CDN_URL);
+    assert.equal(sandbox.Module.locateFile('shell_login.wasm', ''), `shell_login.wasm?t=${BUILD_VERSION}`, 'other files unchanged');
+    const { res, bytes } = await loadPack(sandbox);
+    assert.deepEqual(Array.from(bytes), Array.from(PACK));
+    assert.equal(res.headers.get('Content-Length'), String(PACK.length), 'progress uses the uncompressed size');
+    assert.deepEqual(calls.map((c) => c.url), [CDN_URL], 'the gateway copy is not downloaded');
+    assert.equal(calls[0].init.mode, 'cors');
+    assert.equal(calls[0].init.credentials, 'omit');
+    assert.equal(calls[0].init.referrerPolicy, 'no-referrer');
+});
+
+for (const [name, cdn] of [
+    ['HTTP 404', () => Promise.resolve(packResponse(new Uint8Array(9), { status: 404 }))],
+    ['a network error', () => Promise.reject(new TypeError('Failed to fetch'))],
+]) {
+    test(`gateway mode with assetUrl: ${name} from the CDN falls back to the gateway copy`, async () => {
+        const { calls, fetchFn } = packFetch({ cdn });
+        const { sandbox } = loadApp({ gateway: WITH_CDN, assetFetch: fetchFn });
+        const { bytes } = await loadPack(sandbox);
+        assert.deepEqual(Array.from(bytes), Array.from(PACK));
+        assert.deepEqual(calls.map((c) => c.url), [CDN_URL, GATEWAY_PACK]);
+        assert.equal(calls[1].init.credentials, 'same-origin');
+        assert.equal(calls[1].init.headers, undefined, 'a full download, no Range');
+    });
+}
+
+for (const [name, opts] of [['breaks off', { failAfter: 2 }], ['ends short', { cut: 2 }]]) {
+    test(`gateway mode with assetUrl: a CDN download that ${name} continues from the gateway at the same offset`, async () => {
+        const { calls, fetchFn } = packFetch({
+            cdn: () => Promise.resolve(packResponse(PACK, opts)),
+            gateway: () => packResponse(PACK.slice(200), { status: 206 }),
+        });
+        const { sandbox } = loadApp({ gateway: WITH_CDN, assetFetch: fetchFn });
+        const { bytes } = await loadPack(sandbox);
+        assert.deepEqual(Array.from(bytes), Array.from(PACK));
+        assert.deepEqual(calls.map((c) => c.url), [CDN_URL, GATEWAY_PACK]);
+        assert.equal(calls[1].init.headers.Range, 'bytes=200-');
+    });
+}
+
+test('gateway mode with assetUrl: a read error after the last byte ends the download (no Range from the end)', async () => {
+    const { calls, fetchFn } = packFetch({ cdn: () => Promise.resolve(packResponse(PACK, { failAfter: 3 })) });
+    const { sandbox } = loadApp({ gateway: WITH_CDN, assetFetch: fetchFn });
+    const { bytes } = await loadPack(sandbox);
+    assert.deepEqual(Array.from(bytes), Array.from(PACK));
+    assert.deepEqual(calls.map((c) => c.url), [CDN_URL], 'the gateway is not asked for bytes=300-');
+});
+
+test('gateway mode with assetUrl: a gateway answer that ignores the Range header is trimmed', async () => {
+    const { fetchFn } = packFetch({
+        cdn: () => Promise.resolve(packResponse(PACK, { failAfter: 2 })),
+        gateway: () => packResponse(PACK, { status: 200 }),
+    });
+    const { sandbox } = loadApp({ gateway: WITH_CDN, assetFetch: fetchFn });
+    const { bytes } = await loadPack(sandbox);
+    assert.deepEqual(Array.from(bytes), Array.from(PACK));
+});
+
+// Cache Storage stand-in: one Map per cache name (URL -> { bytes, headers }).
+// While `gate` is set, put() waits for it before reading the body (a slow write).
+function fakeCaches() {
+    const api = {
+        stores: new Map(),
+        gate: null,
+        open: async (name) => {
+            if (!api.stores.has(name)) api.stores.set(name, new Map());
+            const m = api.stores.get(name);
+            return {
+                put: async (key, res) => {
+                    if (api.gate) await api.gate;
+                    const bytes = new Uint8Array(await res.arrayBuffer());
+                    m.set(String(key), { bytes, headers: res.headers });
+                },
+                match: async (key) => (m.has(String(key)) ? new Response(m.get(String(key)).bytes) : undefined),
+                keys: async () => [...m.keys()].map((url) => ({ url })),
+                delete: async (req) => m.delete(req.url),
+            };
+        },
+    };
+    return api;
+}
+
+// Runs web/sw.js with stub globals. ensure(url) posts ENSURE_OFFLINE_PACK and
+// resolves with the OFFLINE_READY message the worker sends back.
+function loadSw({ caches, fetch }) {
+    const listeners = {};
+    const messages = [];
+    const self = {
+        location: { origin: 'https://mu.example.org' },
+        addEventListener: (type, fn) => { listeners[type] = fn; },
+        skipWaiting() {},
+        clients: { matchAll: async () => [{ postMessage: (m) => messages.push(m) }], claim: async () => {} },
+    };
+    const sandbox = { self, caches, fetch, URL, Response, AbortController, setTimeout, clearTimeout, console: { log() {}, warn() {}, error() {} } };
+    vm.createContext(sandbox);
+    vm.runInContext(SW_JS, sandbox, { filename: 'sw.js' });
+    const ensure = async (url) => {
+        let done;
+        listeners.message({ data: { type: 'ENSURE_OFFLINE_PACK', url }, waitUntil: (p) => { done = p; } });
+        await done;
+        return messages[messages.length - 1];
+    };
+    return { listeners, ensure };
+}
+
+test('gateway mode with assetUrl: a first visit (no service worker control yet) caches its own download for the worker', async () => {
+    const OLD_URL = CDN_URL.replace('ab'.repeat(32), 'cd'.repeat(32));
+    const caches = fakeCaches();
+    await (await caches.open('mu-asset-pack')).put(OLD_URL, new Response(new Uint8Array(3)));
+    const store = caches.stores.get('mu-asset-pack');
+    const posted = [];
+    const active = { postMessage: (m) => posted.push({ m, cached: store.has(CDN_URL) }) };
+    const navigator = { serviceWorker: { controller: null, ready: Promise.resolve({ active }), addEventListener() {} } };
+    const { calls, fetchFn } = packFetch({ cdn: () => Promise.resolve(packResponse(PACK)) });
+    const { sandbox } = loadApp({ gateway: WITH_CDN, assetFetch: fetchFn, navigator, caches });
+
+    const { bytes } = await loadPack(sandbox);
+    assert.deepEqual(Array.from(bytes), Array.from(PACK));
+    sandbox.muEnsureOfflinePack(); // onRuntimeInitialized
+    await sandbox.muAssetPackStored;
+    await flush();
+    assert.deepEqual(calls.map((c) => c.url), [CDN_URL], 'one CDN download');
+    assert.deepEqual([...store.keys()], [CDN_URL], 'cached under its URL; the older pack is dropped');
+    assert.deepEqual(Array.from(store.get(CDN_URL).bytes), Array.from(PACK));
+    assert.equal(store.get(CDN_URL).headers.get('Content-Length'), String(PACK.length));
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].m.url, CDN_URL);
+    assert.equal(posted[0].cached, true, 'the worker is asked only once the pack is cached');
+
+    // The worker finds it there and does not download it again.
+    const swFetches = [];
+    const sw = loadSw({ caches, fetch: (u) => { swFetches.push(u); return Promise.reject(new TypeError('offline')); } });
+    const msg = await sw.ensure(CDN_URL);
+    assert.equal(msg.cached, true, msg.error);
+    assert.equal(swFetches.length, 0, 'no second download');
+});
+
+test('gateway mode with assetUrl: a page the service worker controls leaves caching to the worker', async () => {
+    const caches = fakeCaches();
+    const navigator = { serviceWorker: { controller: { postMessage() {} }, addEventListener() {} } };
+    const { fetchFn } = packFetch({ cdn: () => Promise.resolve(packResponse(PACK)) });
+    const { sandbox } = loadApp({ gateway: WITH_CDN, assetFetch: fetchFn, navigator, caches });
+    await loadPack(sandbox);
+    assert.equal(caches.stores.size, 0);
+    assert.equal(sandbox.muAssetPackStored, undefined);
+});
+
+test('service worker: ENSURE_OFFLINE_PACK waits for a pack write in progress instead of downloading again', async () => {
+    const caches = fakeCaches();
+    let release;
+    caches.gate = new Promise((r) => { release = r; });
+    const swFetches = [];
+    const sw = loadSw({ caches, fetch: (req) => { swFetches.push(req); return Promise.resolve(packResponse(PACK)); } });
+    let responded, kept;
+    sw.listeners.fetch({ request: { method: 'GET', url: CDN_URL, mode: 'cors' }, respondWith: (p) => { responded = p; }, waitUntil: (p) => { kept = p; } });
+    const res = await responded;
+    assert.ok(kept && typeof kept.then === 'function', 'the background cache write keeps the worker alive');
+    assert.deepEqual(Array.from(new Uint8Array(await res.arrayBuffer())), Array.from(PACK), 'the page gets the pack');
+
+    const ready = sw.ensure(CDN_URL); // the cache write is still waiting
+    await flush();
+    release();
+    const msg = await ready;
+    assert.equal(msg.cached, true, msg.error);
+    assert.equal(swFetches.length, 1, 'one download');
+    assert.deepEqual(Array.from(caches.stores.get('mu-asset-pack').get(CDN_URL).bytes), Array.from(PACK));
+});
+
+test('gateway mode: no or an invalid assetUrl keeps the same-origin pack', () => {
+    for (const gateway of [
+        { ws: '/ws' },
+        { ws: '/ws', assetUrl: CDN_URL.replace('https:', 'http:'), assetSize: 300 },
+        { ws: '/ws', assetUrl: CDN_URL },                                   // no size
+        { ws: '/ws', assetUrl: 'https://cdn.example/shell_login.data', assetSize: 300 },
+    ]) {
+        const { sandbox } = loadApp({ gateway });
+        assert.equal(sandbox.Module.locateFile('shell_login.data', ''), GATEWAY_PACK, JSON.stringify(gateway));
+        assert.equal(sandbox.muAssetUrl, undefined);
+    }
+});
+
+test('the offline pack request names the CDN copy in gateway mode only', () => {
+    const run = (gateway) => {
+        const posted = [];
+        const navigator = { serviceWorker: { controller: { postMessage: (m) => posted.push(m) }, addEventListener() {} } };
+        const { sandbox } = loadApp({ gateway, navigator });
+        sandbox.muEnsureOfflinePack();
+        assert.equal(posted.length, 1);
+        return posted[0];
+    };
+    const cdn = run(WITH_CDN);
+    assert.equal(cdn.type, 'ENSURE_OFFLINE_PACK');
+    assert.equal(cdn.url, CDN_URL);
+    assert.deepEqual(Object.keys(run({ ws: '/ws' })), ['type'], 'gateway without a CDN: unchanged');
+    assert.deepEqual(Object.keys(run(null)), ['type'], 'solo: unchanged');
+});
+
+test('solo mode: the pack URL is unchanged', () => {
+    const { sandbox } = loadApp({ gateway: null });
+    assert.equal(sandbox.Module.locateFile('shell_login.data', ''), GATEWAY_PACK);
+    assert.equal(sandbox.muAssetUrl, undefined);
 });
