@@ -308,6 +308,46 @@ bool CCommandManager::ManagementCore(LPOBJ lpObj, char* message)
 		return false;
 	}
 
+#if SOLO_MULTIPLAYER
+	// Shared world: commands that grant privileges, items, zen or monsters, or
+	// act on other players (/skin re-skins any online player), always need a
+	// GameMaster entry (loaded from <saveDir>/GameMaster.txt), whatever
+	// Command.txt says. The GameMaster=0 commands left open (/move, /post,
+	// /str../ene, /reset, /grandreset, /pkclear, /ware, /onlines, /war,
+	// /soccer, /re) only act on the caller or send a normal game request.
+	switch (CommandData.Index)
+	{
+		case COMMAND_ADD_MONEY:
+		case COMMAND_SUB_MONEY:
+		case COMMAND_CHANGE:
+		case COMMAND_GM_GLOBAL:
+		case COMMAND_GM_MOVE:
+		case COMMAND_GM_MOVEALL:
+		case COMMAND_GM_CHASE:
+		case COMMAND_GM_BRING:
+		case COMMAND_GM_DISCONNECT:
+		case COMMAND_GM_FIREWORKS:
+		case COMMAND_GM_DROP:
+		case COMMAND_GM_MAKE:
+		case COMMAND_GM_MAKESET:
+		case COMMAND_GM_CLEARINV:
+		case COMMAND_GM_SKIN:
+		case COMMAND_GM_MAKEMOB:
+		case COMMAND_GM_TAMASTART:
+		case COMMAND_GM:
+		{
+			if (gGameMaster.CheckGameMasterLevel(lpObj, 1) == false)
+			{
+				gNotice.GCNoticeSend(lpObj->Index, 1, gMessage.GetTextMessage(57, lpObj->Lang));
+
+				return false;
+			}
+
+			break;
+		}
+	}
+#endif
+
 	if (lpObj->Interface.type == INTERFACE_TRADE || lpObj->Interface.type == INTERFACE_SHOP || lpObj->Interface.type == INTERFACE_WAREHOUSE || lpObj->Interface.type == INTERFACE_CHAOS_BOX)
 	{
 		gNotice.GCNoticeSend(lpObj->Index, 1, gMessage.GetTextMessage(64, lpObj->Lang));
@@ -2121,6 +2161,25 @@ void CCommandManager::CommandGm(LPOBJ lpObj, char* arg)
 {
 	char mode[10] = { 0 };
 	this->GetString(arg, mode, sizeof(mode), 0);
+
+#if SOLO_MULTIPLAYER
+	// The GameMaster list is operator-managed: /gm only toggles the in-game
+	// authority of a listed GM and never creates or raises an entry.
+	if (_stricmp(mode, "off") == 0)
+	{
+		lpObj->Authority = 1;
+		lpObj->AuthorityCode = 0;
+		gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] Administrator mode disabled (Normal Player).");
+		gLog.Output(LOG_COMMAND, "[CommandGm][%s][%s] Deactivated Administrator", lpObj->Account, lpObj->Name);
+		return;
+	}
+
+	lpObj->Authority = 32;
+	gObjAuthorityCodeSet(lpObj);
+	gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] You are now Administrator! (All GM commands unlocked)");
+	gLog.Output(LOG_COMMAND, "[CommandGm][%s][%s] Activated Administrator", lpObj->Account, lpObj->Name);
+	return;
+#endif
 
 	if (_stricmp(mode, "off") == 0)
 	{

@@ -123,8 +123,11 @@ void SoloDifficulty_Apply(SOLO_DIFFICULTY_MODE mode)
 		gServerInfo.m_CommandGrandResetReset[i] = g_SoloDifficulty.grandResetResets;
 	}
 
-	// Strictly disable player-to-player trade
+#if !SOLO_MULTIPLAYER
+	// Strictly disable player-to-player trade (solo). The multiplayer build keeps
+	// the TradeSwitch value from GameServerInfo - Common.dat.
 	gServerInfo.m_TradeSwitch = 0;
+#endif
 
 	// Load appropriate shop item catalog (Classic vs FUN with top items/wings/kundun boxes)
 	bool isFun = (mode >= SOLO_DIFFICULTY_EASY_FUN && mode <= SOLO_DIFFICULTY_HARD_FUN);
@@ -138,6 +141,17 @@ void SoloDifficulty_Apply(SOLO_DIFFICULTY_MODE mode)
 		g_SoloDifficulty.zenDropRate,
 		g_SoloDifficulty.monsterHpRate,
 		isFun ? "FUN (Top Gear/Wings/Boxes)" : "Classic");
+}
+
+void SoloDifficulty_SetMode(SOLO_DIFFICULTY_MODE mode)
+{
+	if (mode < SOLO_DIFFICULTY_EASY || mode > SOLO_DIFFICULTY_HARD_FUN)
+	{
+		mode = SOLO_DIFFICULTY_EASY;
+	}
+
+	g_CurrentMode = mode;
+	g_SoloDifficulty = kDifficultyPresets[mode];
 }
 
 SOLO_DIFFICULTY_CONFIG SoloDifficulty_Get()

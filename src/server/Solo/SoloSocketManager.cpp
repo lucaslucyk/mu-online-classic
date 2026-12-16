@@ -8,19 +8,76 @@
 #include "PacketManager.h"
 #include "SerialCheck.h"
 
+#include <cstring>
+
 CSocketManager gSocketManager;
 
 static SoloPacketCallback g_SoloSendCallback = nullptr;
+static SoloPacketCallbackEx g_SoloSendCallbackEx = nullptr;
+static SoloDisconnectCallback g_SoloDisconnectCallback = nullptr;
 static int g_SoloPlayerIndex = -1;
+
+#if SOLO_MULTIPLAYER
+// One slot per user index; an empty string means "no account bound".
+static char g_SessionAccount[MAX_OBJECT_USER][11] = {};
+
+bool SoloSession_SetAccount(int aIndex, const char* account)
+{
+	if (!OBJECT_USER_RANGE(aIndex) || account == nullptr || std::strlen(account) >= sizeof(g_SessionAccount[0]))
+	{
+		return false;
+	}
+	std::memset(g_SessionAccount[aIndex - OBJECT_START_USER], 0, sizeof(g_SessionAccount[0]));
+	std::strcpy(g_SessionAccount[aIndex - OBJECT_START_USER], account);
+	return true;
+}
+
+const char* SoloSession_GetAccount(int aIndex)
+{
+	if (!OBJECT_USER_RANGE(aIndex) || g_SessionAccount[aIndex - OBJECT_START_USER][0] == '\0')
+	{
+		return nullptr;
+	}
+	return g_SessionAccount[aIndex - OBJECT_START_USER];
+}
+
+void SoloSession_Clear(int aIndex)
+{
+	if (OBJECT_USER_RANGE(aIndex))
+	{
+		std::memset(g_SessionAccount[aIndex - OBJECT_START_USER], 0, sizeof(g_SessionAccount[0]));
+	}
+}
+#endif
 
 void SoloTransport_SetSendCallback(SoloPacketCallback callback)
 {
 	g_SoloSendCallback = callback;
 }
 
+void SoloTransport_SetSendCallbackEx(SoloPacketCallbackEx callback)
+{
+	g_SoloSendCallbackEx = callback;
+}
+
+void SoloTransport_SetDisconnectCallback(SoloDisconnectCallback callback)
+{
+	g_SoloDisconnectCallback = callback;
+}
+
 void SoloTransport_SendToClient(int aIndex, const uint8_t* data, int size)
 {
-	if (g_SoloSendCallback != nullptr && data != nullptr && size > 0)
+	if (data == nullptr || size <= 0)
+	{
+		return;
+	}
+
+	if (g_SoloSendCallbackEx != nullptr)
+	{
+		g_SoloSendCallbackEx(aIndex, data, size);
+	}
+
+	if (g_SoloSendCallback != nullptr)
 	{
 		g_SoloSendCallback(data, size);
 	}
@@ -131,7 +188,17 @@ void CSocketManager::Disconnect(int index)
 		{
 			g_SoloPlayerIndex = -1;
 		}
+#if SOLO_MULTIPLAYER
+		SoloSession_Clear(index);
+#endif
 		LogAdd(LOG_BLUE, "[SoloSocketManager] Player disconnected: index %d", index);
+
+		// Every user disconnect (CloseClient from game logic or a host request)
+		// ends here, so the host learns about all of them and can close its socket.
+		if (g_SoloDisconnectCallback != nullptr)
+		{
+			g_SoloDisconnectCallback(index);
+		}
 	}
 }
 

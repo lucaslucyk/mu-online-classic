@@ -2101,12 +2101,16 @@ void gObjUserKill(int aIndex)
 bool gObjInventorySearchSerialNumber(LPOBJ lpObj, DWORD serial)
 {
 	// Duplicate item check disabled for solo mode
+	// shortcut: the multiplayer build also skips the duplicate-serial check, so a dupe bug in
+	// trade/warehouse goes undetected; restore the original scan before opening the server to
+	// untrusted players (serials are now unique across restarts, see SoloDataServer NextItemSerial).
 	return 1;
 }
 
 bool gObjWarehouseSearchSerialNumber(LPOBJ lpObj, DWORD serial)
 {
 	// Duplicate item check disabled for solo mode
+	// shortcut: same limit as gObjInventorySearchSerialNumber above; restore together with it.
 	return 1;
 }
 

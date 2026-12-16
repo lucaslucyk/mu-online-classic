@@ -8,11 +8,16 @@
 #include "ServerDisplayer.h"
 #include "Log.h"
 #include "Util.h"
+#include "User.h"
+#if SOLO_MULTIPLAYER
+#include "SoloTransport.h"
+#endif
 
 #include <vector>
 #include <string>
 #include <fstream>
 #include <filesystem>
+#include <cstddef>
 #include <cstring>
 #include <ctime>
 
@@ -49,19 +54,257 @@ struct SOLO_ACCOUNT_DATA
 	SOLO_SAVED_CHARACTER_HEADER characters[5];
 };
 
+#if SOLO_MULTIPLAYER
+bool SoloIsValidSaveName(const char* name)
+{
+	if (name == nullptr)
+	{
+		return false;
+	}
+
+	size_t len = strnlen(name, 11);
+	if (len == 0 || len > 10)
+	{
+		return false;
+	}
+
+	for (size_t i = 0; i < len; ++i)
+	{
+		char c = name[i];
+		bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+		if (!ok)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+#endif
+
+// Names come from the network. In the multiplayer build a name outside the
+// whitelist yields an empty path, which every caller treats as "no file".
+static std::string BuildSavePath(const char* prefix, const char* name)
+{
+#if SOLO_MULTIPLAYER
+	if (!SoloIsValidSaveName(name))
+	{
+		return std::string();
+	}
+#endif
+	return g_SaveDirectory + "/" + prefix + std::string(name) + ".dat";
+}
+
 static std::string GetAccountFilePath(const char* account)
 {
-	return g_SaveDirectory + "/account_" + std::string(account) + ".dat";
+	return BuildSavePath("account_", account);
 }
 
 static std::string GetCharacterFilePath(const char* name)
 {
-	return g_SaveDirectory + "/char_" + std::string(name) + ".dat";
+	return BuildSavePath("char_", name);
 }
 
 static std::string GetWarehouseFilePath(const char* account)
 {
-	return g_SaveDirectory + "/warehouse_" + std::string(account) + ".dat";
+	return BuildSavePath("warehouse_", account);
+}
+
+// Writes part1 followed by optional part2. The multiplayer build writes
+// <path>.tmp and renames it over <path>, so a crash mid-write never leaves a
+// truncated save (rename maps to an atomic fs.renameSync on NODEFS).
+static bool WriteSaveFile(const std::string& path, const void* part1, size_t size1, const void* part2 = nullptr, size_t size2 = 0)
+{
+	if (path.empty())
+	{
+		return false;
+	}
+
+#if SOLO_MULTIPLAYER
+	std::string tmpPath = path + ".tmp";
+	{
+		std::ofstream file(tmpPath, std::ios::binary | std::ios::trunc);
+		if (!file.is_open())
+		{
+			return false;
+		}
+		file.write(reinterpret_cast<const char*>(part1), size1);
+		if (part2 != nullptr)
+		{
+			file.write(reinterpret_cast<const char*>(part2), size2);
+		}
+		file.flush();
+		if (!file.good())
+		{
+			file.close();
+			std::error_code ec;
+			fs::remove(tmpPath, ec);
+			return false;
+		}
+	}
+
+	std::error_code ec;
+	fs::rename(tmpPath, path, ec);
+	if (ec)
+	{
+		LogAdd(LOG_RED, "[SoloDataServer] Could not replace %s: %s", path.c_str(), ec.message().c_str());
+		std::error_code ec2;
+		fs::remove(tmpPath, ec2);
+		return false;
+	}
+	return true;
+#else
+	std::ofstream file(path, std::ios::binary | std::ios::trunc);
+	if (!file.is_open())
+	{
+		return false;
+	}
+	file.write(reinterpret_cast<const char*>(part1), size1);
+	if (part2 != nullptr)
+	{
+		file.write(reinterpret_cast<const char*>(part2), size2);
+	}
+	return file.good();
+#endif
+}
+
+#if SOLO_MULTIPLAYER
+// Character names are unique across all accounts, compared case-insensitively
+// so two players cannot hold "Hero" and "hero" (and case-insensitive host file
+// systems cannot merge them). Fails closed if the directory cannot be read.
+static bool CharacterNameExists(const char* name)
+{
+	std::error_code ec;
+	fs::directory_iterator it(g_SaveDirectory, ec);
+	if (ec)
+	{
+		return true;
+	}
+
+	for (const auto& entry : it)
+	{
+		std::string fname = entry.path().filename().string();
+		if (fname.size() > 9 && fname.rfind("char_", 0) == 0 && fname.compare(fname.size() - 4, 4, ".dat") == 0)
+		{
+			std::string stem = fname.substr(5, fname.size() - 9);
+			if (_stricmp(stem.c_str(), name) == 0)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// Case-insensitive compare of two fixed-size, possibly unterminated account fields.
+static bool SameAccountName(const char* a, size_t aSize, const char* b, size_t bSize)
+{
+	char x[32] = { 0 };
+	char y[32] = { 0 };
+	std::memcpy(x, a, (aSize < sizeof(x) - 1) ? aSize : sizeof(x) - 1);
+	std::memcpy(y, b, (bSize < sizeof(y) - 1) ? bSize : sizeof(y) - 1);
+	return _stricmp(x, y) == 0;
+}
+
+static bool CharacterIsOnline(const char* name, int exceptIndex)
+{
+	for (int n = OBJECT_START_USER; n < MAX_OBJECT; ++n)
+	{
+		if (n != exceptIndex && gObj[n].Connected == OBJECT_ONLINE && _stricmp(gObj[n].Name, name) == 0)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool AccountIsOnline(const char* account, int exceptIndex)
+{
+	for (int n = OBJECT_START_USER; n < MAX_OBJECT; ++n)
+	{
+		if (n != exceptIndex && gObj[n].Connected >= OBJECT_LOGGED && _stricmp(gObj[n].Account, account) == 0)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// Item serials must never repeat, also across restarts. The counter on disk is
+// a reservation: every serial up to the stored value may have been issued, so a
+// restart continues above it. Reserving in blocks avoids a disk write per drop.
+static const DWORD kItemSerialReserveBlock = 1000;
+static DWORD g_ItemSerialLast = 0;
+static DWORD g_ItemSerialReserved = 0;
+
+static std::string GetItemSerialFilePath()
+{
+	return g_SaveDirectory + "/item_serial.dat";
+}
+
+static void LoadItemSerial()
+{
+	DWORD stored = 0;
+	std::ifstream file(GetItemSerialFilePath(), std::ios::binary);
+	if (file.is_open())
+	{
+		file.read(reinterpret_cast<char*>(&stored), sizeof(stored));
+		if (file.gcount() != sizeof(stored))
+		{
+			stored = 0;
+		}
+	}
+
+	DWORD now = static_cast<DWORD>(std::time(nullptr));
+	g_ItemSerialLast = (stored > now) ? stored : now;
+	g_ItemSerialReserved = g_ItemSerialLast;
+}
+
+static DWORD NextItemSerial()
+{
+	if (g_ItemSerialLast >= g_ItemSerialReserved)
+	{
+		DWORD reserve = g_ItemSerialLast + kItemSerialReserveBlock;
+		if (WriteSaveFile(GetItemSerialFilePath(), &reserve, sizeof(reserve)))
+		{
+			g_ItemSerialReserved = reserve;
+		}
+		else
+		{
+			LogAdd(LOG_RED, "[SoloDataServer] Could not persist the item serial reservation; serials may repeat after a restart");
+		}
+	}
+	return ++g_ItemSerialLast;
+}
+#endif
+
+// Rewrites the Reset/GrandReset extension that follows the character record.
+static bool WriteCharacterExtension(const std::string& charPath, const SOLO_CHARACTER_EXTENSION& ext)
+{
+#if SOLO_MULTIPLAYER
+	SDHP_CHARACTER_INFO_SAVE_SEND saved;
+	{
+		std::ifstream file(charPath, std::ios::binary);
+		if (!file.is_open())
+		{
+			return false;
+		}
+		file.read(reinterpret_cast<char*>(&saved), sizeof(saved));
+		if (file.gcount() != sizeof(saved))
+		{
+			return false;
+		}
+	}
+	return WriteSaveFile(charPath, &saved, sizeof(saved), &ext, sizeof(ext));
+#else
+	std::fstream file(charPath, std::ios::in | std::ios::out | std::ios::binary);
+	if (!file.is_open())
+	{
+		return false;
+	}
+	file.seekp(sizeof(SDHP_CHARACTER_INFO_SAVE_SEND));
+	file.write(reinterpret_cast<const char*>(&ext), sizeof(ext));
+	return true;
+#endif
 }
 
 // The character list stores 5 bytes per worn item, but a saved item is 10.
@@ -141,6 +384,11 @@ static bool LoadAccountData(const char* account, SOLO_ACCOUNT_DATA& data)
 	std::ifstream file(path, std::ios::binary);
 	if (!file.is_open())
 	{
+#if SOLO_MULTIPLAYER
+		// A missing account file is an empty account. (The solo fallback below
+		// would hand another player's characters to every new account.)
+		return false;
+#else
 		// Fallback: in single-player solo mode, if the user typed a different account name
 		// look for any existing account_*.dat file in saves directory.
 		std::error_code ec;
@@ -165,6 +413,7 @@ static bool LoadAccountData(const char* account, SOLO_ACCOUNT_DATA& data)
 			}
 		}
 		return false;
+#endif
 	}
 
 	file.read(reinterpret_cast<char*>(&data), sizeof(data));
@@ -178,15 +427,7 @@ static bool LoadAccountData(const char* account, SOLO_ACCOUNT_DATA& data)
 
 static bool SaveAccountData(const SOLO_ACCOUNT_DATA& data)
 {
-	std::string path = GetAccountFilePath(data.account);
-	std::ofstream file(path, std::ios::binary | std::ios::trunc);
-	if (!file.is_open())
-	{
-		return false;
-	}
-
-	file.write(reinterpret_cast<const char*>(&data), sizeof(data));
-	return true;
+	return WriteSaveFile(GetAccountFilePath(data.account), &data, sizeof(data));
 }
 
 void SoloDataServer_Init(const std::string& saveDir)
@@ -194,6 +435,9 @@ void SoloDataServer_Init(const std::string& saveDir)
 	g_SaveDirectory = saveDir;
 	std::error_code ec;
 	fs::create_directories(g_SaveDirectory, ec);
+#if SOLO_MULTIPLAYER
+	LoadItemSerial();
+#endif
 	LogAdd(LOG_BLUE, "[SoloDataServer] Initialized storage at %s", g_SaveDirectory.c_str());
 }
 
@@ -212,15 +456,40 @@ void SoloJoinServer_ProcessPacket(BYTE* lpMsg, int size)
 		{
 			auto* lpSend = reinterpret_cast<SDHP_CONNECT_ACCOUNT_SEND*>(lpMsg);
 
+			// Zeroed so BlockCode/PersonalCode are never stack garbage
+			// (a non-zero BlockCode rejects the login with code 5).
 			SDHP_CONNECT_ACCOUNT_RECV pMsg;
+			std::memset(&pMsg, 0, sizeof(pMsg));
 			pMsg.header.set(0x01, sizeof(pMsg));
 			pMsg.index = lpSend->index;
 			std::memcpy(pMsg.account, lpSend->account, sizeof(pMsg.account));
 			pMsg.result = 1; // 1 = Login success
 			pMsg.AccountLevel = 0;
-			std::memset(pMsg.AccountExpireDate, 0, sizeof(pMsg.AccountExpireDate));
 
+#if SOLO_MULTIPLAYER
+			// The host authenticated the user and bound the account to this
+			// session; the account/password in the client packet are ignored
+			// (the web client always sends "solo"/"solo").
+			const char* bound = SoloSession_GetAccount(lpSend->index);
+			if (bound == nullptr)
+			{
+				pMsg.result = 0; // client shows a login failure
+				LogAdd(LOG_RED, "[SoloJoinServer] Login refused for index %d: no account bound", lpSend->index);
+			}
+			else if (AccountIsOnline(bound, lpSend->index))
+			{
+				pMsg.result = 3; // account already connected
+				LogAdd(LOG_RED, "[SoloJoinServer] Login refused for index %d: account %s already online", lpSend->index, bound);
+			}
+			else
+			{
+				std::memset(pMsg.account, 0, sizeof(pMsg.account));
+				std::memcpy(pMsg.account, bound, strnlen(bound, sizeof(pMsg.account) - 1));
+				LogAdd(LOG_GREEN, "[SoloJoinServer] Account login approved: %s (index %d)", pMsg.account, lpSend->index);
+			}
+#else
 			LogAdd(LOG_GREEN, "[SoloJoinServer] Account login approved: %s", lpSend->account);
+#endif
 			JGConnectAccountRecv(&pMsg);
 			break;
 		}
@@ -310,8 +579,22 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 
 					BYTE result = 0;
 					BYTE slot = 0;
+					bool allowed = true;
 
-					if (accData.characterCount < 5)
+#if SOLO_MULTIPLAYER
+					if (!SoloIsValidSaveName(lpSend->account) || !SoloIsValidSaveName(lpSend->name))
+					{
+						allowed = false;
+						LogAdd(LOG_RED, "[SoloDataServer] Character create refused: invalid name for account index %d", lpSend->index);
+					}
+					else if (CharacterNameExists(lpSend->name))
+					{
+						allowed = false;
+						LogAdd(LOG_RED, "[SoloDataServer] Character create refused: name %s already exists", lpSend->name);
+					}
+#endif
+
+					if (allowed && accData.characterCount < 5)
 					{
 						// Find next free slot
 						bool usedSlots[5] = { false };
@@ -340,7 +623,9 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 						accData.characters[idx].CtlCode = 0;
 						std::memset(accData.characters[idx].equipment, 0xFF, sizeof(accData.characters[idx].equipment));
 
+#if !SOLO_MULTIPLAYER
 						SaveAccountData(accData);
+#endif
 
 						// Create initial character save
 						SDHP_CHARACTER_INFO_SAVE_SEND initChar;
@@ -377,17 +662,34 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 						std::memset(initChar.Quest, 0xFF, sizeof(initChar.Quest));
 
 						std::string charPath = GetCharacterFilePath(lpSend->name);
-						std::ofstream charFile(charPath, std::ios::binary | std::ios::trunc);
-						if (charFile.is_open())
+						SOLO_CHARACTER_EXTENSION ext = { 0, 0 };
+#if SOLO_MULTIPLAYER
+						// Character file first, then the account list: a slot only
+						// appears once its character can actually be loaded.
+						if (!WriteSaveFile(charPath, &initChar, sizeof(initChar), &ext, sizeof(ext)))
 						{
-							charFile.write(reinterpret_cast<const char*>(&initChar), sizeof(initChar));
-							SOLO_CHARACTER_EXTENSION ext = { 0, 0 };
-							charFile.write(reinterpret_cast<const char*>(&ext), sizeof(ext));
+							LogAdd(LOG_RED, "[SoloDataServer] Character create failed: cannot write %s", charPath.c_str());
 						}
+						else if (!SaveAccountData(accData))
+						{
+							std::error_code ec;
+							fs::remove(charPath, ec);
+							LogAdd(LOG_RED, "[SoloDataServer] Character create failed: cannot write account %s", lpSend->account);
+						}
+						else
+						{
+							result = 1;
+						}
+#else
+						WriteSaveFile(charPath, &initChar, sizeof(initChar), &ext, sizeof(ext));
+						result = 1;
+#endif
 
-						result = 1; // Success
-						LogAdd(LOG_GREEN, "[SoloDataServer] Character created: %s, class %d, slot %d", lpSend->name, lpSend->Class, slot);
-						if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+						if (result == 1)
+						{
+							LogAdd(LOG_GREEN, "[SoloDataServer] Character created: %s, class %d, slot %d", lpSend->name, lpSend->Class, slot);
+							if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+						}
 					}
 
 					SDHP_CHARACTER_CREATE_RECV pMsg;
@@ -420,6 +722,9 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 						}
 					}
 
+#if SOLO_MULTIPLAYER
+					bool deleted = false;
+#endif
 					if (foundIndex >= 0)
 					{
 						for (int i = foundIndex; i < accData.characterCount - 1; ++i)
@@ -427,19 +732,42 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 							accData.characters[i] = accData.characters[i + 1];
 						}
 						accData.characterCount--;
+#if SOLO_MULTIPLAYER
+						// Account list first, then the character file. If the list
+						// cannot be written the character stays listed and on disk:
+						// removing only the file would free a name this account
+						// still lists, so another account could create and own it.
+						if (SaveAccountData(accData))
+						{
+							deleted = true;
+							std::error_code ec;
+							fs::remove(GetCharacterFilePath(lpSend->name), ec);
+							LogAdd(LOG_BLUE, "[SoloDataServer] Character deleted: %s", lpSend->name);
+							if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+						}
+						else
+						{
+							LogAdd(LOG_RED, "[SoloDataServer] Character delete failed: cannot write account %s", lpSend->account);
+						}
+#else
 						SaveAccountData(accData);
 
 						std::error_code ec;
 						fs::remove(GetCharacterFilePath(lpSend->name), ec);
 						LogAdd(LOG_BLUE, "[SoloDataServer] Character deleted: %s", lpSend->name);
 						if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+#endif
 					}
 
 					SDHP_CHARACTER_DELETE_RECV pMsg;
 					pMsg.header.set(0x01, 0x02, sizeof(pMsg));
 					pMsg.index = lpSend->index;
 					std::memcpy(pMsg.account, lpSend->account, sizeof(pMsg.account));
+#if SOLO_MULTIPLAYER
+					pMsg.result = deleted ? 1 : 0; // only characters of this account, and only once on disk
+#else
 					pMsg.result = 1;
+#endif
 
 					DGCharacterDeleteRecv(&pMsg);
 					break;
@@ -458,12 +786,54 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 					pRecv.result = 0;
 
 					std::string charPath = GetCharacterFilePath(lpSend->name);
+
+#if SOLO_MULTIPLAYER
+					// Only a character listed in the requesting account, and not
+					// already in game on another session, may be loaded.
+					{
+						bool listed = false;
+						SOLO_ACCOUNT_DATA owner;
+						if (LoadAccountData(lpSend->account, owner))
+						{
+							for (int i = 0; i < owner.characterCount; ++i)
+							{
+								if (std::strcmp(owner.characters[i].name, lpSend->name) == 0)
+								{
+									listed = true;
+									break;
+								}
+							}
+						}
+
+						if (!listed)
+						{
+							LogAdd(LOG_RED, "[SoloDataServer] Character load refused: %s is not owned by account %s", lpSend->name, lpSend->account);
+							charPath.clear();
+						}
+						else if (CharacterIsOnline(lpSend->name, lpSend->index))
+						{
+							LogAdd(LOG_RED, "[SoloDataServer] Character load refused: %s is already online", lpSend->name);
+							charPath.clear();
+						}
+					}
+#endif
+
 					std::ifstream file(charPath, std::ios::binary);
-					if (file.is_open())
+					if (!charPath.empty() && file.is_open())
 					{
 						SDHP_CHARACTER_INFO_SAVE_SEND saved;
 						file.read(reinterpret_cast<char*>(&saved), sizeof(saved));
-						if (file.gcount() == sizeof(saved))
+						bool recordOk = file.gcount() == sizeof(saved);
+#if SOLO_MULTIPLAYER
+						// Defence in depth: the record names its owner. A stale
+						// account listing must never open another account's file.
+						if (recordOk && !SameAccountName(saved.account, sizeof(saved.account), lpSend->account, sizeof(lpSend->account)))
+						{
+							LogAdd(LOG_RED, "[SoloDataServer] Character load refused: %s belongs to another account than %s", lpSend->name, lpSend->account);
+							recordOk = false;
+						}
+#endif
+						if (recordOk)
 						{
 							pRecv.result = 1;
 							pRecv.Class = saved.Class;
@@ -508,7 +878,7 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 							LogAdd(LOG_GREEN, "[SoloDataServer] Loaded character: %s (Lv: %d, Reset: %d, GrandReset: %d, Map: %d, X: %d, Y: %d)",
 								lpSend->name, pRecv.Level, pRecv.Reset, pRecv.GrandReset, pRecv.Map, pRecv.X, pRecv.Y);
 						}
-						else
+						else if (file.gcount() != sizeof(saved))
 						{
 							LogAdd(LOG_RED, "[SoloDataServer] Character save size mismatch for %s (read %d, expected %d)", lpSend->name, (int)file.gcount(), (int)sizeof(saved));
 						}
@@ -526,21 +896,44 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 
 					// Preserve existing extension if present
 					SOLO_CHARACTER_EXTENSION ext = { 0, 0 };
+#if SOLO_MULTIPLAYER
+					bool foreign = false;
+#endif
 					{
 						std::ifstream curFile(charPath, std::ios::binary);
 						if (curFile.is_open())
 						{
+#if SOLO_MULTIPLAYER
+							// Never overwrite a record that names another account.
+							char stored[sizeof(lpSave->account)] = { 0 };
+							curFile.seekg(offsetof(SDHP_CHARACTER_INFO_SAVE_SEND, account));
+							curFile.read(stored, sizeof(stored));
+							if (curFile.gcount() == sizeof(stored) && !SameAccountName(stored, sizeof(stored), lpSave->account, sizeof(lpSave->account)))
+							{
+								foreign = true;
+							}
+							curFile.clear();
+#endif
 							curFile.seekg(sizeof(SDHP_CHARACTER_INFO_SAVE_SEND));
 							curFile.read(reinterpret_cast<char*>(&ext), sizeof(ext));
 						}
 					}
 
-					std::ofstream file(charPath, std::ios::binary | std::ios::trunc);
-					if (file.is_open())
+#if SOLO_MULTIPLAYER
+					if (foreign)
 					{
-						file.write(reinterpret_cast<const char*>(lpSave), sizeof(*lpSave));
-						file.write(reinterpret_cast<const char*>(&ext), sizeof(ext));
+						LogAdd(LOG_RED, "[SoloDataServer] Character save refused: %s belongs to another account than %s", lpSave->name, lpSave->account);
+						break;
+					}
+#endif
+
+					if (WriteSaveFile(charPath, lpSave, sizeof(*lpSave), &ext, sizeof(ext)))
+					{
 						LogAdd(LOG_BLUE, "[SoloDataServer] Saved character: %s (Reset: %d, GrandReset: %d)", lpSave->name, ext.Reset, ext.GrandReset);
+					}
+					else
+					{
+						LogAdd(LOG_RED, "[SoloDataServer] Could not save character %s", lpSave->name);
 					}
 
 					// Update cached character info in account file
@@ -586,8 +979,12 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 					pRecv.X = lpSend->X;
 					pRecv.Y = lpSend->Y;
 					pRecv.Map = lpSend->Map;
+#if SOLO_MULTIPLAYER
+					pRecv.Serial = NextItemSerial();
+#else
 					static DWORD s_itemSerial = static_cast<DWORD>(std::time(nullptr));
 					pRecv.Serial = ++s_itemSerial;
+#endif
 					pRecv.ItemIndex = lpSend->ItemIndex;
 					pRecv.Level = lpSend->Level;
 					pRecv.Dur = lpSend->Dur;
@@ -610,14 +1007,27 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 					{
 						SDHP_CHARACTER_INFO_SAVE_SEND saved;
 						inFile.read(reinterpret_cast<char*>(&saved), sizeof(saved));
+						bool haveRecord = (inFile.gcount() == sizeof(saved));
+
+						// Keep the Reset/GrandReset extension that follows the record;
+						// rewriting only the record used to reset both to 0.
+						SOLO_CHARACTER_EXTENSION ext = { 0, 0 };
+						if (haveRecord)
+						{
+							inFile.read(reinterpret_cast<char*>(&ext), sizeof(ext));
+							if (inFile.gcount() != sizeof(ext))
+							{
+								ext = { 0, 0 };
+							}
+						}
 						inFile.close();
-						if (inFile.gcount() == sizeof(saved))
+
+						if (haveRecord)
 						{
 							std::memcpy(saved.Inventory, lpSave->Inventory, sizeof(saved.Inventory));
-							std::ofstream outFile(charPath, std::ios::binary | std::ios::trunc);
-							if (outFile.is_open())
+							if (!WriteSaveFile(charPath, &saved, sizeof(saved), &ext, sizeof(ext)))
 							{
-								outFile.write(reinterpret_cast<const char*>(&saved), sizeof(saved));
+								LogAdd(LOG_RED, "[SoloDataServer] Could not save inventory of %s", lpSave->name);
 							}
 						}
 					}
@@ -681,10 +1091,8 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 				{
 					auto* lpSave = reinterpret_cast<SDHP_WAREHOUSE_ITEM_SAVE_SEND*>(lpMsg);
 					std::string whPath = GetWarehouseFilePath(lpSave->account);
-					std::ofstream file(whPath, std::ios::binary | std::ios::trunc);
-					if (file.is_open())
+					if (WriteSaveFile(whPath, lpSave, sizeof(*lpSave)))
 					{
-						file.write(reinterpret_cast<const char*>(lpSave), sizeof(*lpSave));
 						LogAdd(LOG_BLUE, "[SoloDataServer] Warehouse saved for %s", lpSave->account);
 						if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
 					}
@@ -738,11 +1146,8 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 					}
 					ext.Reset = lpSave->Reset;
 
-					std::fstream file(charPath, std::ios::in | std::ios::out | std::ios::binary);
-					if (file.is_open())
+					if (WriteCharacterExtension(charPath, ext))
 					{
-						file.seekp(sizeof(SDHP_CHARACTER_INFO_SAVE_SEND));
-						file.write(reinterpret_cast<const char*>(&ext), sizeof(ext));
 						LogAdd(LOG_BLUE, "[SoloDataServer] Saved Reset info for %s: %d", lpSave->name, ext.Reset);
 						if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
 					}
@@ -758,11 +1163,8 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 					ext.Reset = lpSave->Reset;
 					ext.GrandReset = lpSave->GrandReset;
 
-					std::fstream file(charPath, std::ios::in | std::ios::out | std::ios::binary);
-					if (file.is_open())
+					if (WriteCharacterExtension(charPath, ext))
 					{
-						file.seekp(sizeof(SDHP_CHARACTER_INFO_SAVE_SEND));
-						file.write(reinterpret_cast<const char*>(&ext), sizeof(ext));
 						LogAdd(LOG_BLUE, "[SoloDataServer] Saved GrandReset info for %s: Reset=%d, GrandReset=%d", lpSave->name, ext.Reset, ext.GrandReset);
 						if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
 					}

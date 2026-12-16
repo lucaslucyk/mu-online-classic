@@ -29,6 +29,8 @@ struct SOLO_DIFFICULTY_CONFIG
 extern SOLO_DIFFICULTY_CONFIG g_SoloDifficulty;
 
 void SoloDifficulty_Apply(SOLO_DIFFICULTY_MODE mode);
+// Select the mode without touching game state (applied later by SoloServer_Init).
+void SoloDifficulty_SetMode(SOLO_DIFFICULTY_MODE mode);
 SOLO_DIFFICULTY_CONFIG SoloDifficulty_Get();
 SOLO_DIFFICULTY_MODE SoloDifficulty_GetMode();
 const char* SoloDifficulty_GetName(SOLO_DIFFICULTY_MODE mode);

@@ -44,3 +44,33 @@ if (EMSCRIPTEN)
         "--preload-file" "${DATA_DIR}@/Data"
     )
 endif()
+
+# Multiplayer server for a Node host (gateway/). Same sources built with
+# SOLO_MULTIPLAYER=1; the host mounts Data, saves and logs with NODEFS, so no
+# data is preloaded into the module. The web target above is unchanged.
+if (EMSCRIPTEN)
+    add_executable(muserver_node ${ALL_SRCS})
+    target_compile_definitions(muserver_node PRIVATE SOLO_MULTIPLAYER=1)
+
+    set_target_properties(muserver_node PROPERTIES
+        OUTPUT_NAME "muserver-node"
+        SUFFIX ".js"
+    )
+
+    target_link_options(muserver_node PRIVATE
+        "-O3"
+        "-sASSERTIONS=0"
+        "-sWASM=1"
+        "-sENVIRONMENT=node"
+        "-lnodefs.js"
+        "-sALLOW_MEMORY_GROWTH=1"
+        "-sINITIAL_MEMORY=64MB"
+        "-sMAXIMUM_MEMORY=512MB"
+        "-sNO_EXIT_RUNTIME=1"
+        "-sMODULARIZE=1"
+        "-sEXPORT_NAME=createMuServerNode"
+        "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','FS','NODEFS','addFunction','removeFunction','setValue','getValue','UTF8ToString','stringToUTF8','HEAPU8']"
+        "-sEXPORTED_FUNCTIONS=['_malloc','_free','_SoloServer_Init','_SoloServer_Tick','_SoloServer_ConnectPlayer','_SoloServer_DisconnectPlayer','_SoloServer_ReceiveClientPacketFor','_SoloServer_SetSendCallbackEx','_SoloServer_SetDisconnectCallback','_SoloServer_SetSessionAccount','_SoloServer_SetSaveCallback','_SoloServer_SaveAll','_SoloServer_GetPlayerCount','_SoloServer_GetMonsterCount','_SoloServer_SetDifficulty','_SoloServer_GetDifficulty']"
+        "-sALLOW_TABLE_GROWTH=1"
+    )
+endif()

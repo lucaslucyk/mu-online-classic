@@ -29,6 +29,10 @@ public:
 
 	bool CheckGameMasterLevel(LPOBJ lpObj, int level);
 
+	void Clear() { this->m_count = 0; }
+
+	int GetCount() const { return this->m_count; }
+
 private:
 
 	GAME_MASTER_INFO m_GameMasterInfo[MAX_GAME_MASTER];

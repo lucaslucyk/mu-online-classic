@@ -24,11 +24,23 @@ SOLO_API int  SoloServer_ConnectPlayer(const char* ipAddress);
 // Disconnect player session
 SOLO_API void SoloServer_DisconnectPlayer(int aIndex);
 
-// Feed incoming packet from Client to GameServer
+// Feed incoming packet from Client to GameServer (solo: credited to the last connected player)
 SOLO_API void SoloServer_ReceiveClientPacket(const uint8_t* data, int size);
 
-// Register callback for packets emitted by GameServer towards Client
+// Feed exactly one complete client frame (C1/C2/C3/C4) for player aIndex.
+// Returns 1 if the frame was dispatched, 0 if it was rejected (bad index, not
+// connected, malformed or oversized frame, size != declared frame length).
+SOLO_API int  SoloServer_ReceiveClientPacketFor(int aIndex, const uint8_t* data, int size);
+
+// Register callback for packets emitted by GameServer towards Client (no player index)
 SOLO_API void SoloServer_SetSendCallback(void (*callback)(const uint8_t* data, int size));
+
+// Register callback for packets emitted by GameServer, with the target player index
+SOLO_API void SoloServer_SetSendCallbackEx(void (*callback)(int aIndex, const uint8_t* data, int size));
+
+// Register callback fired after a player session is removed, for every
+// disconnect (server-initiated or requested through SoloServer_DisconnectPlayer)
+SOLO_API void SoloServer_SetDisconnectCallback(void (*callback)(int aIndex));
 
 // Register callback triggered whenever player data or warehouse is saved
 SOLO_API void SoloServer_SetSaveCallback(void (*callback)());
@@ -44,7 +56,13 @@ SOLO_API int  SoloServer_SaveAll();
 SOLO_API void SoloServer_SetDifficulty(int mode);
 SOLO_API int  SoloServer_GetDifficulty();
 
+#if SOLO_MULTIPLAYER
+// Bind the authenticated account of a connected, not yet logged in session.
+// The login packet's account is ignored; this account is used instead.
+// Returns 1 on success, 0 if the index is not in that state or the name is invalid.
+SOLO_API int  SoloServer_SetSessionAccount(int aIndex, const char* account);
+#endif
+
 #ifdef __cplusplus
 }
 #endif
-

@@ -1,9 +1,27 @@
 #include "stdafx.h"
 #include "Log.h"
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 
 CLog gLog;
+
+#if SOLO_MULTIPLAYER
+// Bytes in each category's current daily file. A hostile client can make the
+// server log a line per packet (LOG_CHAT logs every chat frame), so each daily
+// file stops growing at kLogFileCap; the gateway deletes files older than
+// MU_LOG_DAYS. Lines past the cap still reach stdout.
+// shortcut: fixed cap, dropped lines are not counted; make it configurable if an operator needs complete logs.
+static const unsigned long long kLogFileCap = 8ull * 1024 * 1024;
+static unsigned long long s_LogBytes[MAX_LOG] = { 0 };
+
+static void SoloLogOpened(int type, const char* filename)
+{
+	std::error_code ec;
+	unsigned long long size = std::filesystem::file_size(filename, ec);
+	s_LogBytes[type] = ec ? 0 : size;
+}
+#endif
 
 CLog::CLog()
 {
@@ -34,11 +52,27 @@ void CLog::AddLog(int active, const char* directory)
 	lpInfo->Active = active;
 	lpInfo->File = nullptr;
 
+#if SOLO_MULTIPLAYER
+	// Node host: log files go under /logs, which the host mounts on a real disk
+	// directory. Without that mount they would grow forever in MEMFS, so file
+	// logging is turned off instead (stdout output is kept).
+	std::error_code logEc;
+	if (lpInfo->Active != 0 && !std::filesystem::is_directory("/logs", logEc))
+	{
+		lpInfo->Active = 0;
+	}
+	std::snprintf(lpInfo->Directory, sizeof(lpInfo->Directory), "logs/%s", directory);
+#else
 	strcpy_s(lpInfo->Directory, directory);
+#endif
 
 	if (lpInfo->Active != 0)
 	{
+#if SOLO_MULTIPLAYER
+		std::filesystem::create_directories(lpInfo->Directory, logEc);
+#else
 		std::filesystem::create_directories(lpInfo->Directory);
+#endif
 
 		SYSTEMTIME time;
 
@@ -60,6 +94,10 @@ void CLog::AddLog(int active, const char* directory)
 
 			return;
 		}
+
+#if SOLO_MULTIPLAYER
+		SoloLogOpened(this->m_count - 1, lpInfo->Filename);
+#endif
 	}
 }
 
@@ -105,6 +143,10 @@ void CLog::Output(eLogType type, const char* text, ...)
 
 			return;
 		}
+
+#if SOLO_MULTIPLAYER
+		SoloLogOpened(type, lpInfo->Filename);
+#endif
 	}
 
 	char temp[1024] = { 0 };
@@ -121,11 +163,30 @@ void CLog::Output(eLogType type, const char* text, ...)
 
 	std::snprintf(buff, sizeof(buff), "%02d:%02d:%02d %s\r\n", time.wHour, time.wMinute, time.wSecond, temp);
 
+#if SOLO_MULTIPLAYER
+	if (lpInfo->File != nullptr)
+	{
+		unsigned long long len = std::strlen(buff);
+		if (s_LogBytes[type] + len <= kLogFileCap)
+		{
+			std::fputs(buff, lpInfo->File);
+			std::fflush(lpInfo->File);
+			s_LogBytes[type] += len;
+		}
+		else if (s_LogBytes[type] <= kLogFileCap)
+		{
+			std::fputs("-- daily log size cap reached: further lines are dropped until tomorrow --\r\n", lpInfo->File);
+			std::fflush(lpInfo->File);
+			s_LogBytes[type] = kLogFileCap + 1;
+		}
+	}
+#else
 	if (lpInfo->File != nullptr)
 	{
 		std::fputs(buff, lpInfo->File);
 		std::fflush(lpInfo->File);
 	}
+#endif
 
 	std::fputs(buff, stdout);
 	std::fflush(stdout);
