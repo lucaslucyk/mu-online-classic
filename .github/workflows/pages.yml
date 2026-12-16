@@ -1,0 +1,128 @@
+# GitHub Pages site of the fork: hosts only the 220 MB client asset
+# web/shell_login.data, so browsers download it from GitHub instead of the Pi
+# (gateway MU_ASSET_BASE_URL; docs/DOCKER.md, "Client asset on GitHub Pages").
+# The game page, login and WebSocket stay on the Pi.
+#   <site>/assets/<sha256>/shell_login.data   the asset (content-addressed)
+#   <site>/assets/manifest.json               {"oid", "size", "path", "commit"}
+# Upstream's deploy.yml (solo build on Pages, branch main) is disabled in the
+# fork: a repository has one Pages site, and this workflow owns it.
+name: Pages (client asset)
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - web/shell_login.data
+      - docker/prepare-asset.cjs
+      - web/fetch-assets.cjs
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time; a running deploy is never cancelled halfway.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # No LFS (the default): web/shell_login.data stays a pointer and no Git
+      # LFS bandwidth is used; the asset comes from the sources in web/fetch-assets.cjs.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read the Git LFS pointer
+        id: pointer
+        run: |
+          f=web/shell_login.data
+          if [ "$(head -n 1 "$f")" != "version https://git-lfs.github.com/spec/v1" ]; then
+            echo "::error::$f is not a Git LFS pointer"
+            exit 1
+          fi
+          oid=$(sed -n 's/^oid sha256:\([0-9a-f]\{64\}\)$/\1/p' "$f")
+          size=$(sed -n 's/^size \([0-9][0-9]*\)$/\1/p' "$f")
+          if [ -z "$oid" ] || [ -z "$size" ]; then
+            echo "::error::$f has no oid/size"
+            exit 1
+          fi
+          echo "oid=$oid" >> "$GITHUB_OUTPUT"
+          echo "size=$size" >> "$GITHUB_OUTPUT"
+
+      # Keyed on the content hash: a new asset is downloaded once.
+      - name: Cache the asset
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: _asset/shell_login.data
+          key: shell-login-data-${{ steps.pointer.outputs.oid }}
+
+      - uses: actions/setup-node@v7
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          node-version: 22
+
+      - name: Download and verify the asset
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p _asset
+          cp web/shell_login.data _asset/shell_login.data
+          node docker/prepare-asset.cjs _asset/shell_login.data web/fetch-assets.cjs
+
+      # Also after a cache hit: what goes live must match the pointer.
+      - name: Check size and sha256
+        env:
+          OID: ${{ steps.pointer.outputs.oid }}
+          SIZE: ${{ steps.pointer.outputs.size }}
+        run: |
+          got=$(stat -c %s _asset/shell_login.data)
+          if [ "$got" != "$SIZE" ]; then
+            echo "::error::size $got, pointer says $SIZE"
+            exit 1
+          fi
+          echo "$OID  _asset/shell_login.data" | sha256sum -c -
+
+      - name: Assemble the site
+        env:
+          OID: ${{ steps.pointer.outputs.oid }}
+          SIZE: ${{ steps.pointer.outputs.size }}
+        run: |
+          mkdir -p "_site/assets/$OID"
+          # Copied, not moved: the cache step saves _asset/ at the end of the job.
+          cp _asset/shell_login.data "_site/assets/$OID/shell_login.data"
+          touch _site/.nojekyll
+          printf '{"oid":"%s","size":%s,"path":"assets/%s/shell_login.data","commit":"%s"}\n' \
+            "$OID" "$SIZE" "$OID" "$GITHUB_SHA" > _site/assets/manifest.json
+          cat > _site/index.html <<'EOF'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head><meta charset="utf-8"><title>MU Online client asset</title></head>
+          <body>
+          <p>This site only hosts the game asset pack of a private MU Online
+          multiplayer server. There is nothing to play here.</p>
+          <p>Current asset: <a href="assets/manifest.json">assets/manifest.json</a>.</p>
+          </body>
+          </html>
+          EOF
+          ls -lR _site
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+          include-hidden-files: true
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
