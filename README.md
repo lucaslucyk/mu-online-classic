@@ -335,3 +335,11 @@ Special thanks and sincere gratitude to the open-source projects and authors who
   Original creators of **MU Online** (2001–2003). All game lore, audio, 3D assets, and visual designs remain the intellectual property of Webzen.
 
 Ported, refactored, and architected for WebAssembly, WebGL2, and zero-network single-player browser gameplay by **Andriy Volodko**. Released strictly for educational, archival, and non-commercial research purposes under the [MIT License](LICENSE.md).
+
+---
+
+## Multiplayer server with Docker (this fork)
+
+The `dev` branch adds a multiplayer gateway: one shared world for a few players,
+for example on a Raspberry Pi 4B with `docker compose up -d --build`. Setup in
+[docs/DOCKER.md](docs/DOCKER.md), how it works in [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).

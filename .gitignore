@@ -39,3 +39,7 @@ desktop/dist/
 gateway/saves/
 gateway/logs/
 node_modules/
+
+# Docker deployment (docs/DOCKER.md): local settings and runtime data
+/.env
+/data/

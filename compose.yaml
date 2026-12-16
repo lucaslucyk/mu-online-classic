@@ -1,0 +1,59 @@
+# MU Online multiplayer server (docs/DOCKER.md).
+#   cp .env.example .env && mkdir -p data && sudo chown 1000:1000 data
+#   docker compose up -d --build                    # gateway only
+#   docker compose --profile tunnel up -d --build   # gateway + Cloudflare Tunnel
+# ${...} values come from .env; the defaults after ":-" apply when a value is unset.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  gateway:
+    build:
+      context: .
+      target: runtime        # builds the GameServer wasm from src/server too (Dockerfile stage wasm)
+    image: mu-online-classic-gateway:local
+    restart: unless-stopped
+    init: true               # tini as PID 1 passes SIGTERM on: the gateway saves everyone, then exits
+    stop_grace_period: 30s
+    ports:
+      # 127.0.0.1: only this machine and cloudflared reach the gateway (see MU_TRUST_PROXY).
+      - "${MU_BIND:-127.0.0.1}:${MU_PORT:-8080}:8080"
+    volumes:
+      - ./data:/data         # saves/ (characters, accounts, GameMaster.txt) and logs/; owned by uid 1000
+    environment:
+      MU_DIFFICULTY: ${MU_DIFFICULTY:-0}
+      MU_ALLOW_REGISTER: ${MU_ALLOW_REGISTER:-true}
+      MU_MAX_PLAYERS: ${MU_MAX_PLAYERS:-20}
+      MU_LOG_DAYS: ${MU_LOG_DAYS:-14}
+      MU_TRUST_PROXY: ${MU_TRUST_PROXY:-true}
+    # The gateway writes only to /data; everything else is read only.
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # About 170 MB idle; headroom for 20 players. Leaves most of a 4 GB Pi 4B free.
+    mem_limit: 768m
+    logging: *logging
+
+  cloudflared:
+    # Pinned: update the tag deliberately (https://hub.docker.com/r/cloudflare/cloudflared/tags).
+    image: cloudflare/cloudflared:2026.12.1
+    profiles: [tunnel]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      gateway:
+        condition: service_healthy
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    logging: *logging

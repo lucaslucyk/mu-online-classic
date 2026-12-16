@@ -4,7 +4,9 @@
 for Node (`SOLO_MULTIPLAYER=1`). They run on plain Node (no native build), so the
 Raspberry Pi only needs Node and these two files plus the `src/server/Data` folder.
 
-Rebuild on a dev machine with Emscripten: `gateway/build-server.sh`.
+Rebuild on a dev machine with Emscripten: `gateway/build-server.sh`, or without
+it through Docker (`docker build --target wasm-out ...`, see
+[docs/DOCKER.md](../docs/DOCKER.md#6-the-gameserver-module-and-gatewaydist)).
 Tests: `cd gateway && npm test`. The gateway itself is described in
 [docs/MULTIPLAYER.md](../docs/MULTIPLAYER.md).
 

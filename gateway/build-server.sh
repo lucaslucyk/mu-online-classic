@@ -3,7 +3,8 @@
 # copies muserver-node.js/.wasm into gateway/dist/.
 #
 # Needs Emscripten (emcmake/emcc), cmake and ninja. Run it on a dev machine;
-# the Raspberry Pi only needs Node and the files in gateway/dist/.
+# the Raspberry Pi only needs Node and the files in gateway/dist/. Without
+# Emscripten, the Docker build does the same (docs/DOCKER.md, stage wasm).
 #
 # Usage: gateway/build-server.sh [build-dir]
 #   EMSDK_ENV   path to emsdk_env.sh (default: ~/emsdk/emsdk_env.sh), only used

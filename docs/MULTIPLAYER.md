@@ -6,6 +6,10 @@ machine (for example a Raspberry Pi 4B) and lets browsers connect to it. The
 solo mode is unchanged: `web/` served statically (GitHub Pages, `web/serve.cjs`,
 the desktop app) still uses the in-browser server.
 
+To run it with Docker Compose (Raspberry Pi or any Linux box, optional
+Cloudflare Tunnel), follow [DOCKER.md](DOCKER.md); this page explains the
+gateway itself and the setup without Docker (systemd).
+
 ## Architecture
 
 ```
@@ -63,7 +67,8 @@ is in [gateway/SERVER.md](../gateway/SERVER.md).
 ## Build the server module
 
 Only needed after changing `src/server`. Needs Emscripten, CMake and Ninja on a
-development machine; the Pi only runs the result.
+development machine; the Pi only runs the result. Without Emscripten, Docker can
+build it ([DOCKER.md](DOCKER.md#6-the-gameserver-module-and-gatewaydist)).
 
 ```sh
 source ~/emsdk/emsdk_env.sh
@@ -108,6 +113,8 @@ cd gateway && npm test
 | `MU_TRUST_PROXY` | `false` | Use `CF-Connecting-IP`/`X-Forwarded-For` as the client IP (rate limits, logs) and accept `X-Forwarded-Host` in the origin check. Set it only when every request comes through cloudflared |
 
 Gateway output (including filtered GameServer lines) goes to stdout/journald.
+`GET /healthz` answers 200 `{"ok":true}` while the GameServer module is alive and
+ticking, 503 otherwise (no login needed, nothing else disclosed).
 
 ## Accounts and game masters
 
@@ -166,6 +173,9 @@ deletes days older than `MU_LOG_DAYS` (14) at startup and once a day. The worst
 case is about 7 types x 8 MB x 15 days, under 1 GB.
 
 ## Raspberry Pi 4B
+
+With Docker, see [DOCKER.md](DOCKER.md) instead; the notes below are for a
+plain Node + systemd install.
 
 - Raspberry Pi OS 64-bit. Node 20 or newer is required; the Debian package is
   older. Install a system-wide Node from NodeSource: it lands in

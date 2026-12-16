@@ -1,0 +1,30 @@
+# Build context for the Dockerfile. It copies: docker/prepare-asset.cjs,
+# gateway/ (package*.json, server.cjs, lib, public, test), web/, src/server
+# (CMakeLists.txt, Common, GameServer, Solo, Data, test), the two client key
+# files below and LICENSE.md. Everything else here is never needed.
+
+# VCS, local data and secrets
+.git
+.env
+.env.*
+data/
+gateway/saves/
+gateway/logs/
+**/node_modules
+**/*.part
+*.log
+
+# Not part of the gateway
+.agents/
+.github/
+desktop/
+docs/
+reference/
+scratch/
+src/client/
+!src/client/Client/Data/Enc1.dat
+!src/client/Client/Data/Dec2.dat
+src/server/build/
+build/
+# Docker always builds the module from src/server (Dockerfile stage wasm).
+gateway/dist/
