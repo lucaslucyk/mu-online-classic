@@ -1,0 +1,128 @@
+# Gateway image CI (Dockerfile, docs/DOCKER.md). The Raspberry Pi only pulls
+# what this publishes (docker/deploy.sh); it builds and tests nothing itself.
+#   pull_request to dev: test suite, then the image for arm64 and amd64; nothing is pushed
+#   push to dev:         test suite, then publish ghcr.io/<owner>/<repo>:dev and :sha-<commit>
+# deploy.yml (GitHub Pages, branch main) is separate and untouched; disable it in
+# the fork, which has no Pages site (docs/DOCKER.md, section 2).
+name: CI
+
+on:
+  pull_request:
+    branches: [dev]
+  push:
+    branches: [dev]
+  # On dev: publish again; on another branch: test and build only. No "Run
+  # workflow" button: GitHub shows it only when this file is on the default
+  # branch (main mirrors upstream). After the first push-triggered run:
+  #   gh workflow run ci.yml --ref dev -R <owner>/<repo>
+  # or "Re-run all jobs" on a run's page.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Pull requests: a newer commit makes the running check useless. dev: never
+  # stop a publish halfway. Runs on dev queue instead; a newer push replaces a
+  # run that is still waiting, so the newest commit is always published and
+  # :dev never goes back to an older commit.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # No LFS: web/shell_login.data stays a pointer; the Dockerfile stage
+      # assets downloads and verifies the real file (only when not cached).
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - name: Test suite (Dockerfile target test)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: test
+          # wasm and assets come from either cache; scopes keep the two jobs from overwriting each other.
+          cache-from: |
+            type=gha,scope=test
+            type=gha,scope=image
+          cache-to: type=gha,scope=test,mode=max
+
+  # Pull requests (and manual runs off dev): builds the runtime stage for both
+  # platforms, arm64 under QEMU, without pushing. No registry login: a pull
+  # request from a fork gets a read-only token and no secrets anyway.
+  image:
+    needs: test
+    if: github.event_name == 'pull_request' || github.ref != 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the image (not pushed)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: runtime
+          platforms: linux/arm64,linux/amd64
+          push: false
+          cache-from: |
+            type=gha,scope=image
+            type=gha,scope=test
+          cache-to: type=gha,scope=image,mode=max
+
+  # dev only (push or manual run): the only job that can write packages.
+  publish:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image name
+        # Registry names must be lowercase.
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: runtime
+          platforms: linux/arm64,linux/amd64
+          push: true
+          build-args: REVISION=${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE }}:dev
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
+          # GHCR reads the package description of a multi-arch image from the index.
+          annotations: |
+            index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            index:org.opencontainers.image.revision=${{ github.sha }}
+            index:org.opencontainers.image.description=MU Online multiplayer gateway (docs/DOCKER.md)
+          # mode=max also keeps the stages wasm and assets, so a new commit
+          # rebuilds only what changed and reuses the 220 MB asset layer as is.
+          cache-from: |
+            type=gha,scope=image
+            type=gha,scope=test
+          cache-to: type=gha,scope=image,mode=max

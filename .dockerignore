@@ -3,11 +3,13 @@
 # (CMakeLists.txt, Common, GameServer, Solo, Data, test), the two client key
 # files below and LICENSE.md. Everything else here is never needed.
 
-# VCS, local data and secrets
+# VCS, local data and secrets, auto-deploy state and pin (docker/deploy.sh)
 .git
 .env
 .env.*
 data/
+.deploy/
+compose.override.yaml
 gateway/saves/
 gateway/logs/
 **/node_modules
