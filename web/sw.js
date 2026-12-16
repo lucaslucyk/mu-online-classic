@@ -4,7 +4,7 @@
  * for zero-network browser/PWA launches.
  */
 
-const CACHE_VERSION = 'login116';
+const CACHE_VERSION = 'login117';
 const CACHE_NAME = 'mu-solo-offline-' + CACHE_VERSION;
 
 // Core shell + WASM binaries (~3.5 MB). The large ~220 MB shell_login.data pack
@@ -35,10 +35,26 @@ const CORE_ASSETS = [
 
 const DATA_PACK_URL = './shell_login.data?t=' + CACHE_VERSION;
 
+// Responses marked no-store are per-user (the multiplayer gateway's injected
+// index.html, its login and API responses) and must never be cached.
+function isNoStore(resp) {
+  return /(^|,)\s*no-store\b/i.test((resp && resp.headers.get('Cache-Control')) || '');
+}
+
+// Paths answered live by the multiplayer gateway; never served from the cache.
+function isGatewayPath(pathname) {
+  return pathname.startsWith('/api/') || pathname === '/ws' || pathname === '/login.html' || pathname === '/login.js';
+}
+
 self.addEventListener('install', (event) => {
   self.skipWaiting();
+  // All-or-nothing like cache.addAll, but skips no-store responses.
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS))
+    caches.open(CACHE_NAME).then((cache) => Promise.all(CORE_ASSETS.map(async (asset) => {
+      const resp = await fetch(asset);
+      if (!resp.ok) throw new Error('Failed to precache ' + asset + ': ' + resp.status);
+      if (!isNoStore(resp)) await cache.put(asset, resp);
+    })))
   );
 });
 
@@ -68,8 +84,10 @@ async function handleNavigate(request) {
   const cache = await caches.open(CACHE_NAME);
   try {
     const networkResp = await fetchWithTimeout(request, 2500);
+    // A redirect (e.g. the gateway sending a logged-out user to /login.html) is followed as is.
+    if (networkResp && networkResp.type === 'opaqueredirect') return networkResp;
     if (networkResp && networkResp.ok) {
-      cache.put('./index.html', networkResp.clone()).catch(() => {});
+      if (!isNoStore(networkResp)) cache.put('./index.html', networkResp.clone()).catch(() => {});
       return networkResp;
     }
   } catch (err) {
@@ -95,7 +113,7 @@ async function handleAsset(request, url) {
   }
 
   const networkResp = await fetch(request);
-  if (networkResp && networkResp.ok && networkResp.type === 'basic') {
+  if (networkResp && networkResp.ok && networkResp.type === 'basic' && !isNoStore(networkResp)) {
     cache.put(request, networkResp.clone()).catch(() => {});
   }
   return networkResp;
@@ -108,6 +126,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.endsWith('/sw.js')) return;
+  if (isGatewayPath(url.pathname)) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(handleNavigate(request));

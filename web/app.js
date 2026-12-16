@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login116';
+const BUILD_VERSION = window.BUILD_VERSION = 'login117';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -314,6 +314,8 @@ window.muInstallAudio = function () {
 // ── 4. Zero-Network In-Memory Bridge to GameServer Web Worker ───────────────
 
 (function () {
+  // Multiplayer gateway mode uses the WebSocket bridge (section 4w) instead.
+  if (window.MU_GATEWAY) return;
   var worker = null;
   var workerReady = false;
   var currentRealm = 0;
@@ -715,6 +717,172 @@ window.muInstallAudio = function () {
 
   // Pre-initialize server worker in background while assets load
   initServerWorker(0);
+})();
+
+// ── 4w. Multiplayer Gateway Bridge (WebSocket) ─────────────────────────────
+// Active only when the gateway (gateway/server.cjs) injected window.MU_GATEWAY
+// into index.html. Same window.soloBridge surface as the worker bridge: the
+// client wasm calls connect/send/disconnect; bytes are the raw MU stream.
+
+(function () {
+  var cfg = window.MU_GATEWAY;
+  if (!cfg) return;
+  var PUSH_CHUNK = 65536; // _mu_net_push_packet drops anything larger
+  var ws = null;
+  var gen = 0;            // socket generation: events of older sockets are ignored
+  var pendingOut = [];    // sends issued before the socket opened
+  var incomingQueue = [];
+  var runtimeReady = false;
+  var realm = (cfg.difficulty | 0) >= 0 && (cfg.difficulty | 0) <= 5 ? (cfg.difficulty | 0) : 0;
+  // Close codes after which this page must not reconnect (gateway/server.cjs CLOSE).
+  // The client's auto-reconnect would otherwise open a new socket and kick the
+  // newer session back. Only a page reload clears the block.
+  var TERMINAL_CLOSE = {
+    4000: 'You logged out.',
+    4001: 'This account is now playing in another window.',
+    4002: 'The server is full.',
+    4008: 'The connection was closed after a protocol error.',
+    4009: 'The connection was closed: too many packets.'
+  };
+  var blocked = null; // message once a terminal close was received
+
+  function wsUrl() {
+    return (window.location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + window.location.host + (cfg.ws || '/ws');
+  }
+
+  // A closed socket may mean the login session expired: go back to the form.
+  function checkSession() {
+    return fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' }).then(function (res) {
+      if (res.status === 401) window.location.replace('/login.html');
+      return res.ok;
+    }).catch(function () { return true; });
+  }
+
+  function deliver(bytes) {
+    if (!runtimeReady) {
+      incomingQueue.push(bytes);
+      return;
+    }
+    var heap = window.HEAPU8 || Module.HEAPU8;
+    for (var off = 0; off < bytes.length; off += PUSH_CHUNK) {
+      var chunk = bytes.subarray(off, Math.min(off + PUSH_CHUNK, bytes.length));
+      heap.set(chunk, Module._mu_net_get_push_buffer());
+      Module._mu_net_push_packet(chunk.length);
+    }
+  }
+
+  function showBlockedOverlay(msg) {
+    if (window.muShowToast) window.muShowToast(msg + ' Reload the page to play here.', 600000);
+    if (!document.createElement || !document.body || document.getElementById('muSessionEnded')) return;
+    var box = document.createElement('div');
+    box.id = 'muSessionEnded';
+    box.setAttribute('role', 'alertdialog');
+    box.style.cssText = 'position:fixed;inset:0;z-index:100000;display:flex;flex-direction:column;align-items:center;' +
+      'justify-content:center;gap:16px;background:rgba(0,0,0,.85);color:#eee;font:16px sans-serif;text-align:center;padding:24px';
+    var text = document.createElement('div');
+    text.textContent = msg;
+    var btn = document.createElement('button');
+    btn.textContent = 'Play here';
+    btn.style.cssText = 'padding:8px 20px;font:inherit;cursor:pointer';
+    btn.onclick = function () { window.location.reload(); };
+    box.appendChild(text);
+    box.appendChild(btn);
+    document.body.appendChild(box);
+  }
+
+  function closeCurrent(code, reason) {
+    var old = ws;
+    ws = null;
+    gen++;
+    pendingOut = [];
+    if (old && (old.readyState === WebSocket.CONNECTING || old.readyState === WebSocket.OPEN)) {
+      try { old.close(code || 1000, reason || ''); } catch (e) { }
+    }
+    return old;
+  }
+
+  window.soloBridge = {
+    flushQueue: function () {
+      runtimeReady = true;
+      while (incomingQueue.length > 0) deliver(incomingQueue.shift());
+    },
+    // The realm the client picked is ignored: the gateway runs one world.
+    connect: function () {
+      closeCurrent();
+      if (blocked) {
+        // Fail the attempt locally (FD_CLOSE), so the client's reconnect gives up.
+        setTimeout(function () {
+          if (runtimeReady && Module._mu_net_push_disconnect) Module._mu_net_push_disconnect();
+        }, 0);
+        return;
+      }
+      var myGen = gen;
+      var sock = new WebSocket(wsUrl());
+      sock.binaryType = 'arraybuffer';
+      ws = sock;
+      sock.onopen = function () {
+        if (myGen !== gen) return;
+        var queued = pendingOut;
+        pendingOut = [];
+        for (var i = 0; i < queued.length; i++) sock.send(queued[i]);
+      };
+      sock.onmessage = function (ev) {
+        if (myGen !== gen || typeof ev.data === 'string') return;
+        deliver(new Uint8Array(ev.data));
+      };
+      sock.onclose = function (ev) {
+        if (myGen !== gen) return;
+        ws = null;
+        pendingOut = [];
+        console.log('[GatewayBridge] Socket closed:', ev.code, ev.reason);
+        if (Object.prototype.hasOwnProperty.call(TERMINAL_CLOSE, ev.code)) {
+          blocked = TERMINAL_CLOSE[ev.code];
+          showBlockedOverlay(blocked);
+        } else if (window.muShowToast) {
+          window.muShowToast(ev.reason ? ('Disconnected: ' + ev.reason) : 'Disconnected from the server', 4000);
+        }
+        if (runtimeReady && Module._mu_net_push_disconnect) Module._mu_net_push_disconnect();
+        checkSession();
+      };
+    },
+    send: function (uint8Data) {
+      // Copy: the argument is a view into the client wasm heap.
+      var bytes = new Uint8Array(uint8Data);
+      if (!ws) return;
+      if (ws.readyState === WebSocket.OPEN) ws.send(bytes);
+      else if (ws.readyState === WebSocket.CONNECTING) pendingOut.push(bytes);
+    },
+    disconnect: function () {
+      closeCurrent(1000, 'Client disconnect');
+    },
+    getRealm: function () {
+      return realm;
+    },
+    // Saves live on the server; it saves on its own and on disconnect.
+    saveNow: function () { },
+    exportSave: function () { },
+    importSave: function () { }
+  };
+
+  window.soloSaveGameNow = function () { };
+  window.soloExportSave = function () { };
+  window.soloImportSave = function () { };
+
+  window.soloExitGame = function () {
+    console.log('[GatewayBridge] Exiting game and reloading...');
+    var old = closeCurrent(1000, 'Exit');
+    var reloaded = false;
+    function reload() {
+      if (reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    }
+    // The server saves the character when it sees the close; wait for it briefly.
+    if (old && old.readyState !== WebSocket.CLOSED) old.addEventListener('close', reload);
+    setTimeout(reload, old ? 1500 : 0);
+  };
+
+  checkSession();
 })();
 
 // ── 4a. Offline PWA Service Worker & Desktop Storage Info ──────────────────
