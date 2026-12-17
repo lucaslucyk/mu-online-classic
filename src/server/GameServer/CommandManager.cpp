@@ -312,7 +312,8 @@ bool CCommandManager::ManagementCore(LPOBJ lpObj, char* message)
 	// Shared world: commands that grant privileges, items, zen or monsters, or
 	// act on other players (/skin re-skins any online player), always need a
 	// GameMaster entry (loaded from <saveDir>/GameMaster.txt), whatever
-	// Command.txt says. The GameMaster=0 commands left open (/move, /post,
+	// Command.txt says; /setlevel and /setstats need an Administrator (level 2)
+	// entry. The GameMaster=0 commands left open (/move, /post,
 	// /str../ene, /reset, /grandreset, /pkclear, /ware, /onlines, /war,
 	// /soccer, /re) only act on the caller or send a normal game request.
 	switch (CommandData.Index)
@@ -337,6 +338,20 @@ bool CCommandManager::ManagementCore(LPOBJ lpObj, char* message)
 		case COMMAND_GM:
 		{
 			if (gGameMaster.CheckGameMasterLevel(lpObj, 1) == false)
+			{
+				gNotice.GCNoticeSend(lpObj->Index, 1, gMessage.GetTextMessage(57, lpObj->Lang));
+
+				return false;
+			}
+
+			break;
+		}
+
+		// Rewrite the level or stats of any online character: Administrator only.
+		case COMMAND_GM_SETLEVEL:
+		case COMMAND_GM_SETSTATS:
+		{
+			if (gGameMaster.CheckGameMasterLevel(lpObj, 2) == false)
 			{
 				gNotice.GCNoticeSend(lpObj->Index, 1, gMessage.GetTextMessage(57, lpObj->Lang));
 
@@ -578,6 +593,20 @@ bool CCommandManager::ManagementCore(LPOBJ lpObj, char* message)
 		case COMMAND_GM:
 		{
 			this->CommandGm(lpObj, argument);
+
+			break;
+		}
+
+		case COMMAND_GM_SETLEVEL:
+		{
+			this->CommandGMSetLevel(lpObj, argument);
+
+			break;
+		}
+
+		case COMMAND_GM_SETSTATS:
+		{
+			this->CommandGMSetStats(lpObj, argument);
 
 			break;
 		}
@@ -2196,4 +2225,188 @@ void CCommandManager::CommandGm(LPOBJ lpObj, char* arg)
 	gObjAuthorityCodeSet(lpObj);
 	gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] You are now Administrator! (All GM commands unlocked)");
 	gLog.Output(LOG_COMMAND, "[CommandGm][%s][%s] Activated Administrator (Level 2)", lpObj->Account, lpObj->Name);
+}
+
+// Character named by the argument at `pos`, or the caller when it is omitted.
+// Notifies the caller and returns 0 when that character is not online.
+LPOBJ CCommandManager::GetCommandTarget(LPOBJ lpObj, char* arg, int pos)
+{
+	char name[32] = { 0 };
+
+	this->GetString(arg, name, sizeof(name), pos);
+
+	if (name[0] == '\0')
+	{
+		return lpObj;
+	}
+
+	// Names are at most 10 characters: a longer one must not match by its prefix.
+	LPOBJ lpTarget = 0;
+
+	if (strlen(name) <= 10)
+	{
+		lpTarget = gObjFind(name);
+	}
+
+	if (lpTarget == 0)
+	{
+		gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] Character %s is not online.", name);
+
+		return 0;
+	}
+
+	return lpTarget;
+}
+
+// Level-up points CObjectManager::CharacterLevelUp awards for reaching levels
+// fromLevel+1..toLevel: m_LevelUpPoint per class (Common.dat DW/DK/FE/MGLevelUpPoint)
+// plus PlusStatPoint for each level above 220 once quest 2 is finished.
+static int GetLevelUpPointRange(LPOBJ lpObj, int fromLevel, int toLevel)
+{
+	bool plus = (gQuest.CheckQuestListState(lpObj, 2, QUEST_FINISH) != 0);
+
+	int point = 0;
+
+	for (int level = fromLevel + 1; level <= toLevel; level++)
+	{
+		point += gServerInfo.m_LevelUpPoint[lpObj->Class];
+
+		point += ((plus && level > 220) ? gServerInfo.m_PlusStatPoint : 0);
+	}
+
+	return point;
+}
+
+void CCommandManager::CommandGMSetLevel(LPOBJ lpObj, char* arg)
+{
+	int level = this->GetNumber(arg, 0);
+
+	if (level < 1 || level > gServerInfo.m_MaxCharacterLevel)
+	{
+		gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] Usage: /setlevel <1-%d> [character]", gServerInfo.m_MaxCharacterLevel);
+
+		return;
+	}
+
+	LPOBJ lpTarget = this->GetCommandTarget(lpObj, arg, 1);
+
+	if (lpTarget == 0)
+	{
+		return;
+	}
+
+	int OldLevel = lpTarget->Level;
+
+	int OldPoint = lpTarget->LevelUpPoint;
+
+	if (level > OldLevel)
+	{
+		lpTarget->LevelUpPoint += GetLevelUpPointRange(lpTarget, OldLevel, level);
+	}
+	else if (level < OldLevel)
+	{
+		lpTarget->LevelUpPoint -= GetLevelUpPointRange(lpTarget, level, OldLevel);
+
+		lpTarget->LevelUpPoint = ((lpTarget->LevelUpPoint < 0) ? 0 : lpTarget->LevelUpPoint);
+	}
+
+	// Base experience of the level; gObjCalcExperience sets NextExperience.
+	lpTarget->Level = level;
+
+	lpTarget->Experience = gLevelExperience[level - 1];
+
+	gObjCalcExperience(lpTarget);
+
+	// Same refresh as a level up: recalculate (sends F3:E1), refill, then F3:05
+	// (level, points, max HP/MP/AG, experience) and F3:E0 (level, stats, experience).
+	gObjectManager.CharacterCalcAttribute(lpTarget->Index);
+
+	lpTarget->Life = lpTarget->MaxLife + lpTarget->AddLife;
+
+	lpTarget->Mana = lpTarget->MaxMana + lpTarget->AddMana;
+
+	lpTarget->BP = lpTarget->MaxBP + lpTarget->AddBP;
+
+	GCLevelUpSend(lpTarget);
+
+	GCNewCharacterInfoSend(lpTarget);
+
+	GCNewCharacterCalcSend(lpTarget);
+
+	lpTarget->CharSaveTime = GetTickCount();
+
+	GDCharacterInfoSaveSend(lpTarget->Index);
+
+	gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] %s is now level %d (%d free points).", lpTarget->Name, level, lpTarget->LevelUpPoint);
+
+	if (lpTarget != lpObj)
+	{
+		gNotice.GCNoticeSend(lpTarget->Index, 1, "[GM] %s set your level to %d.", lpObj->Name, level);
+	}
+
+	gLog.Output(LOG_COMMAND, "[CommandSetLevel][%s][%s] - (Target: %s, Level: %d -> %d, LevelUpPoint: %d -> %d)", lpObj->Account, lpObj->Name, lpTarget->Name, OldLevel, level, OldPoint, lpTarget->LevelUpPoint);
+}
+
+void CCommandManager::CommandGMSetStats(LPOBJ lpObj, char* arg)
+{
+	int value[4];
+
+	for (int n = 0; n < 4; n++)
+	{
+		value[n] = this->GetNumber(arg, n);
+	}
+
+	LPOBJ lpTarget = this->GetCommandTarget(lpObj, arg, 4);
+
+	if (lpTarget == 0)
+	{
+		return;
+	}
+
+	// Each stat ranges from the class's starting value to the cap /str../ene enforce.
+	DEFAULT_CLASS_INFO* lpInfo = &gDefaultClassInfo.m_DefaultClassInfo[lpTarget->Class];
+
+	int MinValue[4] = { lpInfo->Strength, lpInfo->Dexterity, lpInfo->Vitality, lpInfo->Energy };
+
+	int MaxValue = gServerInfo.m_MaxStatPoint[lpTarget->AccountLevel];
+
+	const char* StatName[4] = { "Strength", "Agility", "Vitality", "Energy" };
+
+	for (int n = 0; n < 4; n++)
+	{
+		if (value[n] < MinValue[n] || value[n] > MaxValue)
+		{
+			gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] %s of %s must be %d-%d.", StatName[n], lpTarget->Name, MinValue[n], MaxValue);
+
+			gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] Usage: /setstats <str> <agi> <vit> <ene> [character]");
+
+			return;
+		}
+	}
+
+	lpTarget->Strength = value[0];
+
+	lpTarget->Dexterity = value[1];
+
+	lpTarget->Vitality = value[2];
+
+	lpTarget->Energy = value[3];
+
+	// LevelUpPoint is left as is. Recalculate (sends F3:E1) and send F3:E0 with the new stats.
+	gObjectManager.CharacterCalcAttribute(lpTarget->Index);
+
+	GCNewCharacterInfoSend(lpTarget);
+
+	lpTarget->CharSaveTime = GetTickCount();
+
+	GDCharacterInfoSaveSend(lpTarget->Index);
+
+	gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] %s stats set to %d/%d/%d/%d (Str/Agi/Vit/Ene).", lpTarget->Name, value[0], value[1], value[2], value[3]);
+
+	if (lpTarget != lpObj)
+	{
+		gNotice.GCNoticeSend(lpTarget->Index, 1, "[GM] %s set your stats to %d/%d/%d/%d.", lpObj->Name, value[0], value[1], value[2], value[3]);
+	}
+
+	gLog.Output(LOG_COMMAND, "[CommandSetStats][%s][%s] - (Target: %s, Str: %d, Agi: %d, Vit: %d, Ene: %d)", lpObj->Account, lpObj->Name, lpTarget->Name, value[0], value[1], value[2], value[3]);
 }

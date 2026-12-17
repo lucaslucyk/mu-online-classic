@@ -94,7 +94,10 @@ In this build `/gm`, `/make`, `/makeset`, `/drop`, `/makemob`, `/addmoney`,
 `/submoney`, `/evo`, `/global`, `/gmove`, `/gmoveall`, `/chase`, `/bring`,
 `/disconnect`, `/fireworks`, `/tamastart`, `/skin` (re-skins any online player)
 and `/clearinv` always need an entry here (level 1 or more), whatever
-`Command.txt` says. `/gm on|off` only toggles the GM authority of a listed
+`Command.txt` says. `/setlevel <level> [character]` and
+`/setstats <str> <agi> <vit> <ene> [character]` (rewrite the level or base stats
+of the caller or of any online character, then save it) need a level `2`
+(Administrator) entry. `/gm on|off` only toggles the GM authority of a listed
 character. The commands left open to everyone (`/move`, `/post`, `/str`, `/agi`,
 `/vit`, `/ene`, `/reset`, `/grandreset`, `/pkclear`, `/ware`, `/onlines`,
 `/war`, `/soccer`, `/re`) act only on the caller or send a normal game request.

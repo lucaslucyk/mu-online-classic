@@ -29,6 +29,7 @@ Commands are typed directly into the standard in-game chat input box (press `Ent
    - [GM Authorization & Configuration](#gm-authorization--configuration)
    - [Zen Management (`/addmoney`, `/submoney`)](#zen-management)
    - [Character Evolution (`/evo`)](#character-evolution)
+   - [Character Level & Stats (`/setlevel`, `/setstats`)](#character-level--stats)
    - [Moderation & Teleportation (`/gmove`, `/gmoveall`, `/chase`, `/bring`, `/disconnect`)](#moderation--teleportation)
    - [Item Creation & Spawning (`/make`, `/makeset`, `/drop`)](#item-creation--spawning)
    - [Monster Spawning & Morphing (`/makemob`, `/skin`)](#monster-spawning--morphing)
@@ -93,6 +94,8 @@ Commands are typed directly into the standard in-game chat input box (press `Ent
 | `/makemob` | `<MonsterID> [quantity]` | Spawn monster(s) around the GM (auto-despawns after 30 min). |
 | `/skin` | `<player> <MonsterID>` | Change player model into a monster (`0` resets to normal). |
 | `/tamastart` | *none* | Trigger the Tamachan invasion event (starts in ~2 minutes). |
+| `/setlevel` | `<level> [player]` | **Administrator only.** Set the level (1 to `MaxCharacterLevel`, 400 by default) of yourself or an online player; free points follow the level. |
+| `/setstats` | `<str> <agi> <vit> <ene> [player]` | **Administrator only.** Set the four base stats of yourself or an online player to exact values (class base to `MaxStatPoint`, 32767 by default). |
 
 ---
 
@@ -357,6 +360,39 @@ Instantly completes the Sebina the Priestess quest line (Quest 1 and Quest 2) fo
   - Fairy Elf ➔ **Muse Elf**
 - Magic Gladiators (MG) are already advanced classes and do not require this command.
 - Normal players attempting to execute `/evo` receive an access denied notice (`Message 57`).
+
+---
+
+### Character Level & Stats
+
+Rewrite the level or the base stats of your own character or of any online character. Restricted to **Administrators (GM Level 2)**: normal players and level-1 Game Masters get the access denied notice (`Message 57`).
+
+#### Set Level (`/setlevel`)
+```text
+/setlevel <Level> [PlayerName]
+```
+- `<Level>`: from `1` to `MaxCharacterLevel` in `Data/GameServerInfo - Common.dat` (`400` by default). Anything else (missing, `0`, negative, above the cap) is rejected with the usage line.
+- `[PlayerName]`: optional online character (exact, case-sensitive name). Omit it to change your own character.
+- Experience is set to the base experience of the new level, so the bar starts empty.
+- Free stat points (`LevelUpPoint`) follow the level change exactly as normal level ups award them: `DWLevelUpPoint` / `DKLevelUpPoint` / `FELevelUpPoint` per level (`5` by default) or `MGLevelUpPoint` for Magic Gladiators (`7`), plus `PlusStatPoint` (`1`) for every level above 220 once quest 2 is finished. Lowering the level takes those points back; free points never go below `0` (points already spent stay in the stats).
+- HP, Mana and AG are refilled, the character window updates at once (no relogin) and the character is saved.
+- Examples:
+  - `/setlevel 150` — your character becomes level 150.
+  - `/setlevel 400 TestPlayer` — `TestPlayer` becomes level 400 and is told who changed it.
+
+#### Set Stats (`/setstats`)
+```text
+/setstats <Str> <Agi> <Vit> <Ene> [PlayerName]
+```
+- Sets Strength, Agility, Vitality and Energy to the exact values given.
+- Each value must be between the class's starting value (`Data/Character/DefaultClassInfo.txt`, e.g. Dark Knight `28 20 25 10`, Dark Wizard `18 18 15 30`, Fairy Elf `22 25 20 15`, Magic Gladiator `26 26 26 26`) and `MaxStatPoint_AL<n>` in `Data/GameServerInfo - Common.dat` for the target's account level (`32767` by default, the same cap `/str` .. `/ene` use). Otherwise nothing changes and the first offending stat is reported.
+- Free stat points (`LevelUpPoint`) are not changed.
+- Life, Mana, AG and damage are recalculated, the character window updates at once and the character is saved.
+- Examples:
+  - `/setstats 1000 500 800 100` — your own stats.
+  - `/setstats 28 20 25 10 TestPlayer` — back to Dark Knight starting stats for `TestPlayer`.
+
+Both commands notify the target when it is another character and are written to the command log (`LOG_COMMAND`).
 
 ---
 

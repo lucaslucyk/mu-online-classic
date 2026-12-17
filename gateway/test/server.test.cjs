@@ -171,6 +171,8 @@ test('multiplayer server (node build)', async (t) => {
         assert.equal(characterList(srv, A).count, 0);
         assert.equal(createCharacter(srv, A, 'Hero1'), 1);
         assert.ok(fs.existsSync(path.join(saveDir, 'char_Hero1.dat')));
+        // Dark Knight base stats (Data/Character/DefaultClassInfo.txt), not the Dark Wizard's.
+        assert.deepEqual(savedCharacter(path.join(saveDir, 'char_Hero1.dat')).stats, [28, 20, 25, 10]);
         assert.ok(fs.existsSync(path.join(saveDir, 'account_alice.dat')));
         const list = characterList(srv, A);
         assert.equal(list.count, 1);
@@ -375,6 +377,237 @@ test('multiplayer server (node build)', async (t) => {
         assert.equal(srv2.find(A3, 0xF3, 0x03, from).length, 0, 'foreign record refused');
         setRecordAccount(charPath, 'alice');
     });
+});
+
+// More SDHP_CHARACTER_INFO_SAVE_SEND fields: Level (WORD) at 30, LevelUpPoint at 36,
+// Experience at 40, Strength/Dexterity/Vitality/Energy (DWORD) from 48.
+const REC_LEVEL = 30;
+const REC_POINTS = 36;
+const REC_EXPERIENCE = 40;
+const REC_STATS = 48;
+
+function savedCharacter(file) {
+    const buf = fs.readFileSync(file);
+    return {
+        level: buf.readUInt16LE(REC_LEVEL),
+        points: buf.readUInt32LE(REC_POINTS),
+        experience: buf.readUInt32LE(REC_EXPERIENCE),
+        stats: [0, 1, 2, 3].map((i) => buf.readUInt32LE(REC_STATS + i * 4)),
+    };
+}
+
+// Last F3 E0 refresh (PMSG_NEW_CHARACTER_INFO_SEND: DWORD Level, LevelUpPoint,
+// Experience, NextExperience, Strength, Dexterity, Vitality, Energy, ...) after `from`.
+function characterInfoRefresh(srv, index, from) {
+    const r = srv.find(index, 0xF3, 0xE0, from);
+    assert.ok(r.length >= 1, `expected an F3 E0 character info refresh for ${index}`);
+    const b = Buffer.from(r[r.length - 1].payload);
+    return {
+        level: b.readUInt32LE(4),
+        points: b.readUInt32LE(8),
+        experience: b.readUInt32LE(12),
+        nextExperience: b.readUInt32LE(16),
+        stats: [0, 1, 2, 3].map((i) => b.readUInt32LE(20 + i * 4)),
+    };
+}
+
+function readDataValue(dataDir, file, key) {
+    const m = fs.readFileSync(path.join(dataDir, file), 'latin1').match(new RegExp(`^${key}=(\\d+)`, 'm'));
+    assert.ok(m, `${key} in ${file}`);
+    return Number(m[1]);
+}
+
+test('Administrator-only /setlevel and /setstats (node build)', async (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-gmset-'));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const dataDir = path.join(tmp, 'Data');
+    const saveDir = path.join(tmp, 'saves');
+    const logDir = path.join(tmp, 'logs');
+    fs.cpSync(path.join(proto.REPO_DIR, 'src', 'server', 'Data'), dataDir, { recursive: true });
+    fs.mkdirSync(saveDir);
+    fs.mkdirSync(logDir);
+    // alice/AdminA is an Administrator (2), carol/GmCarol only a GameMaster (1), bob is not listed.
+    fs.writeFileSync(path.join(saveDir, 'GameMaster.txt'),
+        '//Account\tName\tLevel\n"alice"\t"AdminA"\t2\n"carol"\t"GmCarol"\t1\nend\n');
+
+    const common = 'GameServerInfo - Common.dat';
+    const maxLevel = readDataValue(dataDir, common, 'MaxCharacterLevel');
+    const maxStat = readDataValue(dataDir, common, 'MaxStatPoint_AL0');
+    const dkPoints = readDataValue(dataDir, common, 'DKLevelUpPoint');
+    const dkRow = fs.readFileSync(path.join(dataDir, 'Character', 'DefaultClassInfo.txt'), 'latin1')
+        .match(/^1\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/m);
+    assert.ok(dkRow, 'Dark Knight row in DefaultClassInfo.txt');
+    const dkBase = dkRow.slice(1, 5).map(Number);
+
+    const srv = await startServer({ dataDir, saveDir, logDir, difficulty: 1 });
+    assert.equal(srv.initResult, 1);
+
+    function enterWorld(ip, account, name) {
+        const index = srv.connect(ip);
+        assert.equal(login(srv, index, account), LOGIN_OK);
+        characterList(srv, index);
+        assert.equal(createCharacter(srv, index, name), 1);
+        const from = srv.frames.length;
+        assert.equal(srv.sendC1(index, proto.characterSelect(name)), 1);
+        assert.equal(srv.find(index, 0xF3, 0x03, from).length, 1, `F3 03 character info for ${name}`);
+        return index;
+    }
+
+    const A = enterWorld('10.0.0.1', 'alice', 'AdminA');
+    const B = enterWorld('10.0.0.2', 'bob', 'BobDK');
+    const C = enterWorld('10.0.0.3', 'carol', 'GmCarol');
+    for (let i = 0; i < 25; i++) srv.tick(100); // all reach OBJECT_PLAYING (state timer)
+
+    const fileA = path.join(saveDir, 'char_AdminA.dat');
+    const fileB = path.join(saveDir, 'char_BobDK.dat');
+    const fileC = path.join(saveDir, 'char_GmCarol.dat');
+    const start = savedCharacter(fileA);
+    const startB = savedCharacter(fileB);
+    assert.equal(start.level, 1);
+
+    // Sends `message` as `name` on index; returns the notice text it got back.
+    function command(index, name, message) {
+        const from = srv.frames.length;
+        assert.equal(srv.sendC1(index, proto.chat(name, message)), 1);
+        return { from, text: srv.textFor(index, from) };
+    }
+
+    await t.test('a normal player and a level-1 GameMaster are refused', () => {
+        const beforeB = savedCharacter(fileB);
+        const beforeC = savedCharacter(fileC);
+        const beforeA = savedCharacter(fileA);
+        for (const [index, name] of [[B, 'BobDK'], [C, 'GmCarol']]) {
+            for (const cmd of ['/setlevel 50', '/setstats 100 100 100 100', '/setlevel 50 AdminA', '/setstats 100 100 100 100 AdminA']) {
+                const r = command(index, name, cmd);
+                assert.ok(r.text.includes('not allowed'), `${cmd} is refused for ${name}`);
+                assert.equal(srv.find(index, 0xF3, 0xE0, r.from).length, 0, `${cmd} sends no refresh to ${name}`);
+            }
+        }
+        assert.deepEqual(savedCharacter(fileB), beforeB);
+        assert.deepEqual(savedCharacter(fileC), beforeC);
+        assert.deepEqual(savedCharacter(fileA), beforeA);
+    });
+
+    await t.test('the Administrator sets their own level', () => {
+        let r = command(A, 'AdminA', '/setlevel 100');
+        assert.ok(r.text.includes('AdminA is now level 100'), r.text);
+        let saved = savedCharacter(fileA);
+        assert.equal(saved.level, 100, 'saved right away');
+        assert.equal(saved.points, start.points + 99 * dkPoints, `${dkPoints} points per Dark Knight level`);
+        assert.ok(saved.experience > 0, 'experience moved to the base of level 100');
+        assert.deepEqual(saved.stats, start.stats, '/setlevel keeps the stats');
+        let info = characterInfoRefresh(srv, A, r.from);
+        assert.deepEqual([info.level, info.points, info.experience], [100, saved.points, saved.experience]);
+        assert.ok(info.nextExperience > info.experience);
+        assert.equal(srv.find(A, 0xF3, 0x05, r.from).length, 1, 'F3 05 level-up refresh');
+        const exp100 = saved.experience;
+
+        r = command(A, 'AdminA', '/setlevel 50');
+        saved = savedCharacter(fileA);
+        assert.equal(saved.level, 50);
+        assert.equal(saved.points, start.points + 49 * dkPoints, 'lowering the level takes the points back');
+        assert.ok(saved.experience > 0 && saved.experience < exp100);
+        info = characterInfoRefresh(srv, A, r.from);
+        assert.deepEqual([info.level, info.points, info.experience], [50, saved.points, saved.experience]);
+
+        // Spend points (/str is open to everyone), then lower the level: the points clamp at 0.
+        command(A, 'AdminA', '/setlevel 10');
+        assert.equal(savedCharacter(fileA).points, start.points + 9 * dkPoints);
+        r = command(A, 'AdminA', `/str ${start.points + 9 * dkPoints}`);
+        assert.ok(!r.text.includes('not allowed'));
+        assert.ok(srv.M._SoloServer_SaveAll() >= 1, '/str does not save by itself');
+        assert.equal(savedCharacter(fileA).points, 0, 'all points spent');
+        r = command(A, 'AdminA', '/setlevel 1');
+        saved = savedCharacter(fileA);
+        assert.deepEqual([saved.level, saved.points, saved.experience], [1, 0, 0], 'points never go negative');
+        assert.deepEqual(characterInfoRefresh(srv, A, r.from).points, 0);
+    });
+
+    await t.test('the Administrator sets their own stats', () => {
+        const before = savedCharacter(fileA);
+        const stats = [dkBase[0] + 10, dkBase[1] + 20, 300, maxStat];
+        const r = command(A, 'AdminA', `/setstats ${stats.join(' ')}`);
+        assert.ok(r.text.includes(`AdminA stats set to ${stats.join('/')}`), r.text);
+        const saved = savedCharacter(fileA);
+        assert.deepEqual(saved.stats, stats, 'saved right away');
+        assert.equal(saved.points, before.points, '/setstats keeps LevelUpPoint');
+        assert.equal(saved.level, before.level);
+        const info = characterInfoRefresh(srv, A, r.from);
+        assert.deepEqual(info.stats, stats);
+        assert.equal(info.points, before.points);
+        assert.ok(srv.find(A, 0xF3, 0xE1, r.from).length >= 1, 'F3 E1 recalculated attributes');
+
+        // The class base values are the lower bound and are accepted.
+        command(A, 'AdminA', `/setstats ${dkBase.join(' ')}`);
+        assert.deepEqual(savedCharacter(fileA).stats, dkBase);
+    });
+
+    await t.test('out-of-range values and unknown targets are rejected', () => {
+        const before = savedCharacter(fileA);
+        for (const cmd of ['/setlevel', '/setlevel 0', '/setlevel -5', `/setlevel ${maxLevel + 1}`, '/setlevel abc']) {
+            const r = command(A, 'AdminA', cmd);
+            assert.ok(r.text.includes(`Usage: /setlevel <1-${maxLevel}>`), `${cmd}: ${r.text}`);
+            assert.equal(srv.find(A, 0xF3, 0xE0, r.from).length, 0);
+        }
+        const tooLow = [dkBase[0] - 1, dkBase[1], dkBase[2], dkBase[3]];
+        const tooHigh = [dkBase[0], dkBase[1], dkBase[2], maxStat + 1];
+        for (const [stats, label] of [[tooLow, 'Strength'], [tooHigh, 'Energy']]) {
+            const r = command(A, 'AdminA', `/setstats ${stats.join(' ')}`);
+            assert.ok(r.text.includes(`${label} of AdminA must be`), r.text);
+            assert.ok(r.text.includes('Usage: /setstats'), r.text);
+        }
+        let r = command(A, 'AdminA', '/setstats');
+        assert.ok(r.text.includes('Strength of AdminA must be'), 'missing values are rejected');
+        r = command(A, 'AdminA', '/setlevel 10 NoSuchChar');
+        assert.ok(r.text.includes('Character NoSuchChar is not online'), r.text);
+        r = command(A, 'AdminA', '/setstats 40 40 40 40 NoSuchChar');
+        assert.ok(r.text.includes('Character NoSuchChar is not online'), r.text);
+        // A longer name must not match the 10-character prefix of a real one.
+        r = command(A, 'AdminA', '/setlevel 10 BobDKBobDKx');
+        assert.ok(r.text.includes('is not online'), r.text);
+        assert.deepEqual(savedCharacter(fileA), before, 'nothing changed');
+        assert.deepEqual(savedCharacter(fileB), startB, 'nothing changed');
+    });
+
+    await t.test('the Administrator targets another online character', () => {
+        let r = command(A, 'AdminA', '/setlevel 60 BobDK');
+        assert.ok(r.text.includes('BobDK is now level 60'), r.text);
+        let saved = savedCharacter(fileB);
+        assert.equal(saved.level, 60);
+        assert.equal(saved.points, startB.points + 59 * dkPoints);
+        let info = characterInfoRefresh(srv, B, r.from);
+        assert.deepEqual([info.level, info.points, info.experience], [60, saved.points, saved.experience]);
+        assert.ok(srv.textFor(B, r.from).includes('AdminA set your level to 60'), 'the target is notified');
+        assert.equal(srv.find(A, 0xF3, 0xE0, r.from).length, 0, 'the caller is not refreshed');
+        assert.equal(savedCharacter(fileA).level, 1, "the caller's level is untouched");
+
+        r = command(A, 'AdminA', `/setlevel ${maxLevel} BobDK`);
+        saved = savedCharacter(fileB);
+        assert.equal(saved.level, maxLevel, 'the max level is accepted');
+        assert.equal(saved.points, startB.points + (maxLevel - 1) * dkPoints);
+
+        const stats = [40, 30, 50, 20].map((v, i) => Math.max(v, dkBase[i]));
+        r = command(A, 'AdminA', `/setstats ${stats.join(' ')} BobDK`);
+        assert.ok(r.text.includes(`BobDK stats set to ${stats.join('/')}`), r.text);
+        saved = savedCharacter(fileB);
+        assert.deepEqual(saved.stats, stats);
+        assert.equal(saved.points, startB.points + (maxLevel - 1) * dkPoints, '/setstats keeps LevelUpPoint');
+        info = characterInfoRefresh(srv, B, r.from);
+        assert.deepEqual(info.stats, stats);
+        assert.ok(srv.textFor(B, r.from).includes(`AdminA set your stats to ${stats.join('/')}`), 'the target is notified');
+        assert.deepEqual(savedCharacter(fileA).stats, dkBase, "the caller's stats are untouched");
+    });
+
+    await t.test('the commands are written to the command log', () => {
+        const dir = path.join(logDir, 'LOG_COMMAND');
+        const text = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), 'latin1')).join('\n');
+        assert.ok(text.includes('[CommandSetLevel][alice][AdminA] - (Target: BobDK, Level: 1 -> 60'), text);
+        assert.ok(text.includes('[CommandSetStats][alice][AdminA] - (Target: BobDK'), text);
+    });
+
+    srv.disconnect(A);
+    srv.disconnect(B);
+    srv.disconnect(C);
 });
 
 test('a chat flood cannot grow a daily log file past its cap', async (t) => {

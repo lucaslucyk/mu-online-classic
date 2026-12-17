@@ -37,6 +37,8 @@ enum eCommandNumber
 	COMMAND_GM_MAKEMOB = 29,
 	COMMAND_GM_TAMASTART = 30,
 	COMMAND_GM = 31,
+	COMMAND_GM_SETLEVEL = 32,
+	COMMAND_GM_SETSTATS = 33,
 };
 
 //**********************************************//
@@ -226,6 +228,12 @@ public:
 	void CommandGMTamaStart(LPOBJ lpObj, char* arg);
 
 	void CommandGm(LPOBJ lpObj, char* arg);
+
+	LPOBJ GetCommandTarget(LPOBJ lpObj, char* arg, int pos);
+
+	void CommandGMSetLevel(LPOBJ lpObj, char* arg);
+
+	void CommandGMSetStats(LPOBJ lpObj, char* arg);
 
 private:
 
