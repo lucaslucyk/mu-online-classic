@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login119';
+const BUILD_VERSION = window.BUILD_VERSION = 'login121';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -869,12 +869,38 @@ window.muInstallAudio = function () {
     return (window.location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + window.location.host + (cfg.ws || '/ws');
   }
 
-  // A closed socket may mean the login session expired: go back to the form.
-  function checkSession() {
-    return fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' }).then(function (res) {
+  // Reloads the page so Cloudflare Access (Access mode) can show its login again,
+  // at most once per SESSION_RELOAD_MS (sessionStorage) to never loop. Without
+  // sessionStorage nothing guards against a loop, so it does not reload.
+  var SESSION_RELOAD_KEY = 'muSessionReloadAt';
+  var SESSION_RELOAD_MS = 60000;
+  function reloadForLogin() {
+    try {
+      var now = Date.now();
+      var last = Number(window.sessionStorage.getItem(SESSION_RELOAD_KEY)) || 0;
+      if (now >= last && now - last < SESSION_RELOAD_MS) return;
+      window.sessionStorage.setItem(SESSION_RELOAD_KEY, String(now));
+    } catch (e) {
+      return;
+    }
+    window.location.reload();
+  }
+
+  // A closed socket may mean the login session expired: go back to the form
+  // (password mode: 401) or reload (Access mode: an expired Access session is
+  // a redirect to the Access login, or a network error when it is blocked).
+  function checkSession(afterClose) {
+    return fetch('/api/session', { credentials: 'same-origin', cache: 'no-store', redirect: 'manual' }).then(function (res) {
+      if (res.type === 'opaqueredirect') {
+        reloadForLogin();
+        return false;
+      }
       if (res.status === 401) window.location.replace('/login.html');
       return res.ok;
-    }).catch(function () { return true; });
+    }).catch(function () {
+      if (afterClose) reloadForLogin();
+      return true;
+    });
   }
 
   function deliver(bytes) {
@@ -961,7 +987,7 @@ window.muInstallAudio = function () {
           window.muShowToast(ev.reason ? ('Disconnected: ' + ev.reason) : 'Disconnected from the server', 4000);
         }
         if (runtimeReady && Module._mu_net_push_disconnect) Module._mu_net_push_disconnect();
-        checkSession();
+        checkSession(true);
       };
     },
     send: function (uint8Data) {
@@ -1189,7 +1215,7 @@ window.muToggleAutoAttack = function () {
   if (playIcon) playIcon.style.display = on ? 'none' : 'block';
   if (stopIcon) stopIcon.style.display = on ? 'block' : 'none';
   if (textSpan) textSpan.textContent = on ? 'Stop' : 'Auto';
-  if (btn) btn.title = on ? 'Stop Auto-Attack (Currently Active)' : 'Start Auto-Attack (Hold RMB at Center)';
+  if (btn) btn.title = on ? 'Stop Auto-Attack (or click the game)' : 'Start Auto-Attack (Hold RMB at Center; click the game to stop)';
 
   // 1. Call native C++ auto-attack export if available
   if (typeof Module !== 'undefined' && Module._mu_auto_attack) {
@@ -1210,7 +1236,7 @@ window.muToggleAutoAttack = function () {
         if (Module._mu_rbutton) Module._mu_rbutton(1);
       }
     }, 120);
-    window.muShowToast("Auto-Attack: ACTIVE (Center Targeting)");
+    window.muShowToast("Auto-Attack: ACTIVE (Center Targeting) - click the game to stop");
   } else {
     if (window.muAutoAttackInterval) {
       clearInterval(window.muAutoAttackInterval);
@@ -1356,6 +1382,14 @@ window.muInstallTopBar = function () {
       e.preventDefault();
       window.muToggleAutoAttack();
     });
+    // While Auto runs the client pins its cursor to the center every frame and
+    // drops right clicks (src/client/browser/shell_login.cpp frame, on_button),
+    // so the mouse looks dead. A press on the game ends Auto first: this capture
+    // listener on document runs before the client's canvas handlers, so the
+    // same press then walks, attacks or clicks as usual.
+    document.addEventListener('mousedown', function (ev) {
+      if (window.muAutoAttackActive && ev.target && ev.target.id === 'canvas') window.muToggleAutoAttack();
+    }, true);
   }
 
   if (btnInfo) {
@@ -1404,40 +1438,6 @@ window.muInstallTopBar = function () {
     });
   }
 
-  // Google Analytics outbound tracking for Play Online link
-  var linkRealServer = document.getElementById('muLinkRealServer');
-  if (linkRealServer) {
-    linkRealServer.addEventListener('click', function () {
-      if (typeof window.gtag === 'function') {
-        var targetUrl = linkRealServer.href || 'https://muonline.digitalsplace.com/?utm_source=solo-classic&utm_medium=referral&utm_campaign=play-online&utm_content=topbar';
-        window.gtag('event', 'play_online_click', {
-          event_category: 'engagement',
-          event_label: targetUrl,
-          link_url: targetUrl,
-          link_text: 'Play Online',
-          transport_type: 'beacon'
-        });
-      }
-    });
-  }
-
-  // Google Analytics outbound tracking for Support link
-  var linkSupport = document.getElementById('muLinkSupport');
-  if (linkSupport) {
-    linkSupport.addEventListener('click', function () {
-      if (typeof window.gtag === 'function') {
-        var targetUrl = linkSupport.href || 'https://donatello.to/andvolodko';
-        window.gtag('event', 'support_click', {
-          event_category: 'engagement',
-          event_label: targetUrl,
-          link_url: targetUrl,
-          link_text: 'Support',
-          transport_type: 'beacon'
-        });
-      }
-    });
-  }
-
   document.addEventListener('fullscreenchange', window.muUpdateFsIcons);
   document.addEventListener('webkitfullscreenchange', window.muUpdateFsIcons);
 
@@ -1473,6 +1473,130 @@ window.onerror = function (msg, src, line, col, err) {
   }
 };
 
+// ── 5b. Font Size For The Screen ────────────────────────────────────────────
+//
+// The client renders at full screen resolution, but its font is a fixed pixel
+// size from /config.ini [Font] (FontHeight=16, FontQuality=3 = crisp 1-bit
+// glyphs with GL_NEAREST): tiny on large or high-DPI screens. Before main()
+// reads the file (onRuntimeInitialized), scale FontHeight to the canvas height
+// in device pixels (or use the size saved from Options > Font) and turn on
+// antialiasing. The client caps the height at 25 (UserSettings.cpp).
+
+var MU_FONT_KEY = 'muFontHeight';
+var MU_FONT_MAX = 25;
+
+function muFontSection(lines) {
+  var start = -1, end = lines.length;
+  for (var i = 0; i < lines.length; i++) {
+    var m = /^\s*\[([^\]]*)\]/.exec(lines[i]);
+    if (!m) continue;
+    if (start >= 0) { end = i; break; }
+    if (m[1].trim().toLowerCase() === 'font') start = i;
+  }
+  return { start: start, end: end };
+}
+
+function muFontKeyLine(lines, sec, key) {
+  var re = new RegExp('^\\s*' + key + '\\s*=', 'i');
+  for (var i = sec.start + 1; i < sec.end; i++) if (re.test(lines[i])) return i;
+  return -1;
+}
+
+function muSavedFontHeight() {
+  try {
+    var raw = window.localStorage ? window.localStorage.getItem(MU_FONT_KEY) : null;
+    var n = raw == null ? NaN : Number(raw);
+    return (Number.isInteger(n) && n >= 1 && n <= MU_FONT_MAX) ? n : 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+// FontHeight from /config.ini [Font], or 0 when the file, section or key is missing.
+function muReadFontHeight() {
+  var text = FS.readFile('/config.ini', { encoding: 'utf8' });
+  var lines = text.split('\n');
+  var sec = muFontSection(lines);
+  if (sec.start < 0) return 0;
+  var at = muFontKeyLine(lines, sec, 'FontHeight');
+  if (at < 0) return 0;
+  var n = parseInt(lines[at].split('=')[1], 10);
+  return (n >= 1 && n <= MU_FONT_MAX) ? n : 0;
+}
+
+// The client writes Options > Font changes to /config.ini (CUserSettings::SetFont),
+// but the Emscripten FS is rebuilt from the data package on every load. Keep the
+// height the player picked in localStorage; only a change from what muTuneFont
+// wrote counts, so the automatic size keeps following the screen.
+function muSaveFontHeight() {
+  try {
+    if (typeof FS === 'undefined' || !FS.readFile) return;
+    var h = muReadFontHeight();
+    if (!h) {
+      // Options > Font > Reset deletes [Font]: back to the automatic size.
+      if (window._muFontHeightWritten) window.localStorage.removeItem(MU_FONT_KEY);
+      return;
+    }
+    if (h !== window._muFontHeightWritten) {
+      window.localStorage.setItem(MU_FONT_KEY, String(h));
+      window._muFontHeightWritten = h;
+    }
+  } catch (e) {
+    console.warn('Font size not saved:', e);
+  }
+}
+
+window.muTuneFont = function () {
+  try {
+    if (typeof FS === 'undefined' || !FS.readFile || !FS.writeFile) return;
+    var height = muSavedFontHeight();
+    if (!height) {
+      var bar = document.getElementById('muTopBar');
+      var barH = bar ? (bar.offsetHeight || 0) : 0;
+      var canvasPx = (window.innerHeight - barH) * (window.devicePixelRatio || 1);
+      height = Math.max(16, Math.min(MU_FONT_MAX, Math.round(canvasPx / 48)));
+      if (!isFinite(height)) height = 16;
+    }
+
+    var text = FS.readFile('/config.ini', { encoding: 'utf8' });
+    var eol = text.indexOf('\r\n') >= 0 ? '\r\n' : '\n';
+    var lines = text.split(/\r?\n/);
+    var sec = muFontSection(lines);
+    if (sec.start < 0) {
+      // No [Font] means the binary's font (Arial); keep that face.
+      if (lines.length && lines[lines.length - 1] === '') lines.pop();
+      lines.push('[Font]', 'FontName=Arial', '');
+      sec = { start: lines.length - 3, end: lines.length - 1 };
+    }
+    var values = { FontHeight: height, FontQuality: 4 }; // 4 = ANTIALIASED_QUALITY
+    Object.keys(values).forEach(function (key) {
+      var at = muFontKeyLine(lines, sec, key);
+      var line = key + '=' + values[key];
+      if (at >= 0) {
+        lines[at] = line;
+      } else {
+        // After the section's last entry, so trailing blank lines stay after it.
+        var pos = sec.end;
+        while (pos > sec.start + 1 && lines[pos - 1].trim() === '') pos--;
+        lines.splice(pos, 0, line);
+        sec.end++;
+      }
+    });
+    FS.writeFile('/config.ini', lines.join(eol));
+    window._muFontHeightWritten = height;
+
+    if (!window._muFontSaveInstalled) {
+      window._muFontSaveInstalled = true;
+      window.addEventListener('pagehide', muSaveFontHeight);
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'hidden') muSaveFontHeight();
+      });
+    }
+  } catch (e) {
+    console.warn('Font size not tuned:', e);
+  }
+};
+
 // ── 6. Emscripten Module Configuration ──────────────────────────────────────
 
 var Module = {
@@ -1492,6 +1616,8 @@ var Module = {
   },
   canvas: canvasElement,
   onRuntimeInitialized: function () {
+    // First: main() reads /config.ini right after this hook returns.
+    if (window.muTuneFont) window.muTuneFont();
     if (window.finishPreloader) window.finishPreloader();
     if (window.soloBridge && window.soloBridge.flushQueue) window.soloBridge.flushQueue();
     if (window.muInstallTopBar) window.muInstallTopBar();

@@ -46,8 +46,14 @@ FakeWebSocket.CLOSING = 2;
 FakeWebSocket.CLOSED = 3;
 
 // `assetFetch(url, init)` answers every fetch but /api/session (the asset tests).
-function loadApp({ gateway, sessionStatus = 200, assetFetch, navigator = {}, caches, elements = {} }) {
+// `sessionFetch(init)` answers /api/session (default: a response with `sessionStatus`).
+// `docListeners` / `winListeners` record addEventListener calls as { fn, capture };
+// `globals` adds or overrides sandbox globals (FS, innerHeight, localStorage, ...).
+function loadApp({ gateway, sessionStatus = 200, sessionFetch, assetFetch, navigator = {}, caches, elements = {}, globals = {} }) {
     FakeWebSocket.instances = [];
+    const docListeners = {};
+    const winListeners = {};
+    const record = (into) => (type, fn, capture) => { (into[type] = into[type] || []).push({ fn, capture: !!capture }); };
     const workers = [];
     const fetches = [];
     const sandbox = {
@@ -58,7 +64,7 @@ function loadApp({ gateway, sessionStatus = 200, assetFetch, navigator = {}, cac
             readyState: 'complete',
             getElementById: (id) => elements[id] || null,
             querySelectorAll: () => [],
-            addEventListener() {},
+            addEventListener: record(docListeners),
             hasFocus: () => true,
         },
         navigator,
@@ -68,9 +74,11 @@ function loadApp({ gateway, sessionStatus = 200, assetFetch, navigator = {}, cac
         fetch: (url, init) => {
             fetches.push(url);
             if (assetFetch && url !== '/api/session') return assetFetch(url, init);
+            if (sessionFetch) return sessionFetch(init);
             return Promise.resolve({ status: sessionStatus, ok: sessionStatus === 200 });
         },
-        addEventListener() {},
+        addEventListener: record(winListeners),
+        ...globals,
     };
     sandbox.window = sandbox;
     sandbox.window.location = sandbox.location;
@@ -87,7 +95,7 @@ function loadApp({ gateway, sessionStatus = 200, assetFetch, navigator = {}, cac
     M._mu_net_get_push_buffer = () => 16;
     M._mu_net_push_packet = (len) => pushes.push(Uint8Array.from(heap.subarray(16, 16 + len)));
     M._mu_net_push_disconnect = () => pushes.push('disconnect');
-    return { sandbox, workers, fetches, pushes };
+    return { sandbox, workers, fetches, pushes, docListeners, winListeners };
 }
 
 const flush = () => new Promise((r) => setImmediate(r));
@@ -202,11 +210,81 @@ test('gateway mode: an expired session redirects to the login page', async () =>
     assert.equal(sandbox.redirectedTo, '/login.html');
 });
 
+// sessionStorage stand-in.
+function fakeSessionStorage() {
+    const m = new Map();
+    return { map: m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) };
+}
+
+// Opens a gateway socket, closes it (code 1006) and waits for the session check.
+async function dropSocket(sandbox) {
+    const bridge = sandbox.soloBridge;
+    bridge.flushQueue();
+    bridge.connect(0);
+    const ws = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+    ws._open();
+    ws._close(1006, '');
+    await flush();
+}
+
+test('gateway mode: an Access redirect of /api/session reloads the page, at most once a minute', async () => {
+    const inits = [];
+    const sessionStorage = fakeSessionStorage();
+    let answer = () => Promise.resolve({ type: 'basic', status: 200, ok: true });
+    const { sandbox } = loadApp({
+        gateway: { ws: '/ws' },
+        sessionFetch: (init) => { inits.push(init); return answer(); },
+        globals: { sessionStorage },
+    });
+    await flush();
+    assert.equal(inits[0].redirect, 'manual', 'redirects are not followed');
+    assert.equal(sandbox.reloaded, undefined);
+
+    // The Access session expired: Cloudflare redirects the API call to its login.
+    answer = () => Promise.resolve({ type: 'opaqueredirect', status: 0, ok: false });
+    await dropSocket(sandbox);
+    assert.equal(sandbox.reloaded, true, 'reloaded so Access can prompt the login');
+    assert.equal(sandbox.redirectedTo, undefined);
+
+    // Within the minute: no second reload (no loop).
+    sandbox.reloaded = undefined;
+    await dropSocket(sandbox);
+    assert.equal(sandbox.reloaded, undefined, 'no reload loop');
+
+    // Once the minute has passed it may reload again.
+    sessionStorage.map.set('muSessionReloadAt', String(Date.now() - 61000));
+    await dropSocket(sandbox);
+    assert.equal(sandbox.reloaded, true);
+});
+
+test('gateway mode: a network error of the session check reloads only after a socket close', async () => {
+    const sessionStorage = fakeSessionStorage();
+    const { sandbox } = loadApp({
+        gateway: { ws: '/ws' },
+        sessionFetch: () => Promise.reject(new TypeError('Failed to fetch')),
+        globals: { sessionStorage },
+    });
+    await flush();
+    assert.equal(sandbox.reloaded, undefined, 'not on page load');
+    await dropSocket(sandbox);
+    assert.equal(sandbox.reloaded, true, 'after the socket closed');
+});
+
+test('gateway mode: without sessionStorage nothing guards a loop, so it never reloads', async () => {
+    const { sandbox } = loadApp({
+        gateway: { ws: '/ws' },
+        sessionFetch: () => Promise.resolve({ type: 'opaqueredirect', status: 0, ok: false }),
+    });
+    await flush();
+    await dropSocket(sandbox);
+    assert.equal(sandbox.reloaded, undefined);
+});
+
 test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login119$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login121$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);
@@ -512,6 +590,19 @@ test('service worker: ENSURE_OFFLINE_PACK waits for a pack write in progress ins
     assert.deepEqual(Array.from(caches.stores.get('mu-asset-pack').get(CDN_URL).bytes), Array.from(PACK));
 });
 
+test('service worker: gateway and Cloudflare (/cdn-cgi/) paths are never answered from the cache', () => {
+    const sw = loadSw({ caches: fakeCaches(), fetch: () => Promise.reject(new Error('unexpected fetch')) });
+    const handled = (pathname, mode = 'cors') => {
+        let responded = false;
+        sw.listeners.fetch({ request: { method: 'GET', url: 'https://mu.example.org' + pathname, mode }, respondWith: (p) => { responded = true; p.catch(() => {}); } });
+        return responded;
+    };
+    for (const p of ['/api/session', '/ws', '/login.html', '/account.js', '/cdn-cgi/access/login/mu.example.org', '/cdn-cgi/access/logout']) {
+        assert.equal(handled(p, p.endsWith('.html') || p.includes('/login/') ? 'navigate' : 'cors'), false, p);
+    }
+    assert.equal(handled('/style.css?v=x'), true, 'other assets still go through the cache');
+});
+
 test('gateway mode: no or an invalid assetUrl keeps the same-origin pack', () => {
     for (const gateway of [
         { ws: '/ws' },
@@ -545,4 +636,223 @@ test('solo mode: the pack URL is unchanged', () => {
     const { sandbox } = loadApp({ gateway: null });
     assert.equal(sandbox.Module.locateFile('shell_login.data', ''), GATEWAY_PACK);
     assert.equal(sandbox.muAssetUrl, undefined);
+});
+
+// ── Auto-attack: a press on the game ends it ─────────────────────────────────
+
+function loadAuto(gateway) {
+    const clicks = [];
+    const btn = {
+        classList: { toggle() {} },
+        querySelector: () => null,
+        addEventListener: (type, fn) => { if (type === 'click') clicks.push(fn); },
+    };
+    const app = loadApp({ gateway, elements: { muBtnAutoAttack: btn } });
+    const calls = [];
+    for (const name of ['_mu_auto_attack', '_mu_cursor', '_mu_rbutton']) {
+        app.sandbox.Module[name] = (...args) => calls.push([name, ...args]);
+    }
+    const press = (id) => (app.docListeners.mousedown || [])
+        .filter((l) => l.capture)
+        .forEach((l) => l.fn({ target: { id } }));
+    return { ...app, calls, press, clickAuto: () => clicks[0]({ preventDefault() {} }) };
+}
+
+for (const [mode, gateway] of [['solo', null], ['gateway', { ws: '/ws' }]]) {
+    test(`${mode} mode: a press on the game ends Auto before the client sees it`, (t) => {
+        const { sandbox, docListeners, calls, press, clickAuto } = loadAuto(gateway);
+        t.after(() => sandbox.clearInterval(sandbox.muAutoAttackInterval));
+        assert.equal((docListeners.mousedown || []).filter((l) => l.capture).length, 1,
+            'one capture-phase mousedown listener on document');
+
+        clickAuto();
+        assert.equal(sandbox.muAutoAttackActive, true);
+        assert.deepEqual(calls[0], ['_mu_auto_attack', 1]);
+        assert.match(sandbox.document.getElementById('muBtnAutoAttack').title, /click the game/);
+
+        press('canvas');
+        assert.equal(sandbox.muAutoAttackActive, false);
+        assert.deepEqual(calls.slice(-2), [['_mu_auto_attack', 0], ['_mu_rbutton', 0]]);
+        assert.equal(sandbox.muAutoAttackInterval, null, 'the RMB loop stopped');
+    });
+}
+
+test('presses outside the game, or with Auto off, change nothing', (t) => {
+    const { sandbox, calls, press, clickAuto } = loadAuto(null);
+    t.after(() => sandbox.clearInterval(sandbox.muAutoAttackInterval));
+
+    press('canvas');
+    assert.equal(calls.length, 0, 'Auto off: a press on the game is left alone');
+
+    clickAuto();
+    const before = calls.length;
+    press('muBtnInfo');
+    press('muTopBar');
+    assert.equal(sandbox.muAutoAttackActive, true, 'presses elsewhere keep Auto on');
+    assert.equal(calls.filter(([n, v]) => n === '_mu_auto_attack' && v === 0).length, 0);
+    assert.ok(calls.slice(before).every(([n]) => n !== '_mu_auto_attack'));
+
+    clickAuto();
+    assert.equal(sandbox.muAutoAttackActive, false, 'the button still stops it');
+});
+
+// ── Font size for the screen (/config.ini before main() reads it) ────────────
+
+const CONFIG_INI = fs.readFileSync(path.resolve(__dirname, '..', '..', 'src', 'client', 'Client', 'Config.ini'), 'utf8');
+
+function fakeFs(files) {
+    return {
+        files,
+        writes: 0,
+        readFile(p, opts) {
+            assert.equal(opts && opts.encoding, 'utf8'); // the object comes from the vm realm
+            if (!(p in this.files)) { const e = new Error('ENOENT'); e.errno = 44; throw e; }
+            return this.files[p];
+        },
+        writeFile(p, data) { this.writes++; this.files[p] = data; },
+    };
+}
+
+function fakeStorage(init = {}) {
+    const data = { ...init };
+    return { data, getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => { data[k] = String(v); }, removeItem: (k) => { delete data[k]; } };
+}
+
+// The [Font] entries of an ini text, as { key: value }; null without the section.
+function fontSection(text) {
+    let inFont = false, found = false;
+    const out = {};
+    for (const raw of text.split(/\r?\n/)) {
+        const sec = /^\s*\[([^\]]*)\]/.exec(raw);
+        if (sec) { inFont = sec[1].toLowerCase() === 'font'; found = found || inFont; continue; }
+        const kv = /^\s*([^=;]+?)\s*=\s*(.*)$/.exec(raw);
+        if (inFont && kv) {
+            assert.ok(!(kv[1] in out), `${kv[1]} appears once`);
+            out[kv[1]] = kv[2];
+        }
+    }
+    return found ? out : null;
+}
+
+function loadFont({ ini = CONFIG_INI, saved, innerHeight = 1080, dpr = 1, barHeight = 40, fsMissing = false } = {}) {
+    const FS = fsMissing ? undefined : fakeFs(ini == null ? {} : { '/config.ini': ini });
+    const localStorage = fakeStorage(saved == null ? {} : { muFontHeight: saved });
+    const app = loadApp({
+        gateway: null,
+        elements: { muTopBar: { offsetHeight: barHeight } },
+        globals: { FS, localStorage, innerHeight, devicePixelRatio: dpr },
+    });
+    return { ...app, FS, localStorage };
+}
+
+test('muTuneFont runs first in onRuntimeInitialized', () => {
+    const { sandbox } = loadFont();
+    const order = [];
+    for (const name of ['muTuneFont', 'finishPreloader', 'muInstallTopBar', 'muInstallKeys', 'muInstallTouch',
+        'muInstallPad', 'muInstallAudio', 'muEnsureOfflinePack']) {
+        sandbox[name] = () => order.push(name);
+    }
+    sandbox.Module.onRuntimeInitialized();
+    assert.equal(order[0], 'muTuneFont');
+    assert.ok(order.length > 1);
+});
+
+test('muTuneFont scales FontHeight to the canvas and turns on antialiasing', () => {
+    for (const [innerHeight, dpr, barHeight, want] of [
+        [1080, 1, 40, 22],   // 1040 / 48 = 21.7
+        [768, 1, 40, 16],    // 15.2: never below the shipped 16
+        [1080, 2, 40, 25],   // 43: capped at the client's 25
+        [1440, 1.25, 60, 25], // 35.9
+        [900, 1.5, 0, 25],   // 28.1
+        [960, 1, 0, 20],
+    ]) {
+        const { sandbox, FS } = loadFont({ innerHeight, dpr, barHeight });
+        sandbox.muTuneFont();
+        const out = FS.files['/config.ini'];
+        const font = fontSection(out);
+        assert.equal(font.FontHeight, String(want), `${innerHeight}x${dpr} bar ${barHeight}`);
+        assert.equal(font.FontQuality, '4');
+        assert.equal(font.FontName, 'Arial', 'other keys untouched');
+        assert.equal(font.FontBold, '0');
+        // Only those two lines change.
+        const a = CONFIG_INI.split('\n'), b = out.split('\n');
+        assert.equal(b.length, a.length);
+        assert.deepEqual(a.map((l, i) => (l === b[i] ? null : i)).filter((i) => i !== null).map((i) => b[i].split('=')[0]).sort(),
+            want === 16 ? ['FontQuality'] : ['FontHeight', 'FontQuality']);
+    }
+});
+
+test('muTuneFont uses the size saved from Options > Font', () => {
+    for (const [saved, want] of [['12', '12'], ['25', '25'], ['1', '1'], ['0', '22'], ['26', '22'], ['abc', '22'], ['14.5', '22']]) {
+        const { sandbox, FS } = loadFont({ saved });
+        sandbox.muTuneFont();
+        assert.equal(fontSection(FS.files['/config.ini']).FontHeight, want, `saved ${saved}`);
+    }
+});
+
+test('muTuneFont adds missing keys and a missing [Font] section', () => {
+    // Keys missing, [Font] not last, CRLF line endings.
+    const crlf = '[Window]\r\nResolution=4\r\n[Font]\r\nFontName=Tahoma\r\n\r\n[MiniMap]\r\nAlpha=6\r\n';
+    let { sandbox, FS } = loadFont({ ini: crlf });
+    sandbox.muTuneFont();
+    let out = FS.files['/config.ini'];
+    assert.equal(out, '[Window]\r\nResolution=4\r\n[Font]\r\nFontName=Tahoma\r\nFontHeight=22\r\nFontQuality=4\r\n\r\n[MiniMap]\r\nAlpha=6\r\n');
+
+    // No [Font] at all: a new section keeps the binary's Arial face.
+    ({ sandbox, FS } = loadFont({ ini: '[Window]\nResolution=4\n' }));
+    sandbox.muTuneFont();
+    out = FS.files['/config.ini'];
+    assert.deepEqual(fontSection(out), { FontName: 'Arial', FontHeight: '22', FontQuality: '4' });
+    assert.ok(out.startsWith('[Window]\nResolution=4\n[Font]\n'));
+    assert.ok(out.endsWith('\n'));
+
+    // Case-insensitive section and key names, like the client's ini reader.
+    ({ sandbox, FS } = loadFont({ ini: '[font]\nfontheight=9\nfontquality=3\n' }));
+    sandbox.muTuneFont();
+    assert.equal(FS.files['/config.ini'], '[font]\nFontHeight=22\nFontQuality=4\n');
+});
+
+test('muTuneFont does nothing harmful without FS or /config.ini', () => {
+    let { sandbox, FS, winListeners } = loadFont({ fsMissing: true });
+    assert.doesNotThrow(() => sandbox.muTuneFont());
+    assert.equal(winListeners.pagehide, undefined);
+
+    ({ sandbox, FS } = loadFont({ ini: null }));
+    assert.doesNotThrow(() => sandbox.muTuneFont());
+    assert.equal(FS.writes, 0, 'no file is created');
+    assert.deepEqual(FS.files, {});
+});
+
+test('Options > Font changes are kept across loads; the automatic size is not pinned', () => {
+    const { sandbox, FS, localStorage, winListeners, docListeners } = loadFont();
+    sandbox.muTuneFont();
+    sandbox.muTuneFont(); // listeners are installed once
+    assert.equal(winListeners.pagehide.length, 1);
+    const hide = () => winListeners.pagehide[0].fn({});
+
+    hide();
+    assert.deepEqual(localStorage.data, {}, 'unchanged automatic size is not saved');
+
+    // The client's CUserSettings::SetFont rewrites [Font] in /config.ini.
+    FS.files['/config.ini'] = FS.files['/config.ini'].replace('FontHeight=22', 'FontHeight=18');
+    hide();
+    assert.equal(localStorage.data.muFontHeight, '18');
+
+    FS.files['/config.ini'] = FS.files['/config.ini'].replace('FontHeight=18', 'FontHeight=20');
+    sandbox.document.visibilityState = 'visible';
+    docListeners.visibilitychange.forEach((l) => l.fn({}));
+    assert.equal(localStorage.data.muFontHeight, '18', 'visible: not saved');
+    sandbox.document.visibilityState = 'hidden';
+    docListeners.visibilitychange.forEach((l) => l.fn({}));
+    assert.equal(localStorage.data.muFontHeight, '20', 'hidden: saved');
+
+    // A missing file at page hide does not throw nor drop the saved size.
+    delete FS.files['/config.ini'];
+    assert.doesNotThrow(hide);
+    assert.equal(localStorage.data.muFontHeight, '20');
+
+    // Next load uses it.
+    const next = loadFont({ saved: localStorage.data.muFontHeight });
+    next.sandbox.muTuneFont();
+    assert.equal(fontSection(next.FS.files['/config.ini']).FontHeight, '20');
 });

@@ -4,7 +4,7 @@
  * for zero-network browser/PWA launches.
  */
 
-const CACHE_VERSION = 'login119';
+const CACHE_VERSION = 'login121';
 const CACHE_NAME = 'mu-solo-offline-' + CACHE_VERSION;
 
 // Core shell + WASM binaries (~3.5 MB). The large ~220 MB shell_login.data pack
@@ -92,9 +92,11 @@ function isNoStore(resp) {
   return /(^|,)\s*no-store\b/i.test((resp && resp.headers.get('Cache-Control')) || '');
 }
 
-// Paths answered live by the multiplayer gateway; never served from the cache.
+// Paths answered live by the multiplayer gateway (or by Cloudflare in front of
+// it: /cdn-cgi/, e.g. the Access login); never served from the cache.
 function isGatewayPath(pathname) {
-  return pathname.startsWith('/api/') || pathname === '/ws' || pathname === '/login.html' || pathname === '/login.js';
+  return pathname.startsWith('/api/') || pathname === '/ws' || pathname === '/login.html' || pathname === '/login.js' ||
+    pathname === '/account.html' || pathname === '/account.js' || pathname.startsWith('/cdn-cgi/');
 }
 
 self.addEventListener('install', (event) => {
