@@ -78,6 +78,7 @@ class Client {
     constructor(port, cookie, { origin, headers: extraHeaders = {} } = {}) {
         this.splitter = new FrameSplitter(0xFFFF); // server frames can exceed 2047 bytes
         this.frames = [];
+        this.texts = [];   // text frames: the gateway's heartbeat keepalive (web/app.js ignores them)
         this.waiters = [];
         this.serial = 0;
         const headers = { ...(cookie ? { Cookie: cookie } : {}), ...extraHeaders };
@@ -88,7 +89,11 @@ class Client {
             this.ws.once('error', reject);
         });
         this.closed = new Promise((resolve) => this.ws.once('close', (code, reason) => resolve({ code, reason: reason.toString() })));
-        this.ws.on('message', (data) => {
+        this.ws.on('message', (data, isBinary) => {
+            if (!isBinary) {
+                this.texts.push(data.toString());
+                return;
+            }
             for (const f of this.splitter.push(data)) {
                 const d = proto.decodeServerFrame(f);
                 if (!d) throw new Error('undecodable server frame');
@@ -436,6 +441,59 @@ test('an unwritable save dir stops the gateway with a clear message', async (t) 
     assert.equal(exit.code, 1);
     assert.match(gw.output, /MU_SAVE_DIR \S+ is not writable by uid \S+ \(ENOTDIR\)\. Make that user own it/);
     assert.doesNotMatch(gw.output, /listening on|\n\s+at /, 'no stack trace');
+});
+
+// Resolves once `re` matches the gateway's output (log lines are written asynchronously).
+async function waitForOutput(gw, re, ms = TIMEOUT_MS) {
+    const until = Date.now() + ms;
+    while (!re.test(gw.output)) {
+        if (Date.now() > until) throw new Error(`timeout waiting for ${re} in:\n${gw.output.slice(-2000)}`);
+        await new Promise((r) => setTimeout(r, 20));
+    }
+}
+
+test('heartbeat text frames leave the game stream intact; every close is logged with its code and initiator', async (t) => {
+    const { tmp, env } = tempEnv('mu-gw-heartbeat-', { MU_HEARTBEAT_MS: '250' });
+    const gw = startGateway(env);
+    t.after(async () => {
+        if (gw.proc.exitCode === null) await gw.stop('SIGKILL');
+        fs.rmSync(tmp, { recursive: true, force: true });
+    });
+    await gw.ready;
+    const port = gw.port;
+    const { cookie } = await login(port, 'kate', 'kate-pass');
+
+    const first = new Client(port, cookie);
+    assert.equal(await enterGame(first), 1);
+    const until = Date.now() + TIMEOUT_MS;
+    while (first.texts.length < 3 && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(first.texts.length >= 3, `keepalive text frames arrive (${first.texts.length})`);
+    assert.ok(first.texts.every((x) => x.length > 0 && x.length <= 4), 'tiny frames');
+    // The binary stream is unaffected: requests still get their answers, every frame decodes.
+    assert.equal((await characterList(first)).count, 0);
+    assert.equal(first.ws.readyState, WebSocket.OPEN, 'pongs keep the socket alive');
+
+    // A gateway kick: a second socket for the account replaces the first.
+    const second = new Client(port, cookie);
+    assert.equal((await first.closed).code, 4001);
+    await waitForOutput(gw, /\[ws\] kate: closing with 4001 \(Logged in from another window\)/);
+    await waitForOutput(gw, /\[ws\] kate disconnected: code 4001 \(Logged in from another window\), by gateway, game session already ended, connected \d+s/);
+
+    // The browser closes: the peer.
+    assert.equal(await enterGame(second), 1);
+    second.ws.close(1000, 'bye');
+    await second.closed;
+    await waitForOutput(gw, /\[ws\] kate disconnected: code 1000 \(bye\), by peer, game session live, connected \d+s/);
+
+    // A text frame from the browser is a protocol error (the gateway's own text is one-way).
+    const third = new Client(port, cookie);
+    await third.opened;
+    third.ws.send('hello');
+    assert.equal((await third.closed).code, 4008);
+    await waitForOutput(gw, /\[ws\] kate: text message\n.*\[ws\] kate: closing with 4008 \(Protocol error\)/);
+    await waitForOutput(gw, /\[ws\] kate disconnected: code 4008 \(Protocol error\), by gateway/);
+
+    assert.equal((await gw.stop('SIGTERM')).code, 0, gw.output.slice(-2000));
 });
 
 function tempEnv(prefix, extra = {}) {

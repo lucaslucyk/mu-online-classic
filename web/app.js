@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login122';
+const BUILD_VERSION = window.BUILD_VERSION = 'login123';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -900,7 +900,11 @@ window.muInstallAudio = function () {
       if (res.status === 401) window.location.replace('/login.html');
       return res.ok;
     }).catch(function () {
-      if (afterClose) reloadForLogin();
+      // A network error. While a recovery runs, pollHealth decides (it also
+      // catches an Access redirect of /healthz); offline, a reload would only
+      // show the browser's error page.
+      var offline = typeof navigator !== 'undefined' && navigator && navigator.onLine === false;
+      if (afterClose && !recovery && !offline) reloadForLogin();
       return true;
     });
   }
@@ -939,17 +943,32 @@ window.muInstallAudio = function () {
   }
 
   // Recovery after a server restart or a lost connection. The client's own
-  // reconnect (src/client/src/Net/Reconnect.cpp) only runs after a typed login;
-  // after the automatic login it just prints "You have been disconnected" and
-  // stays there. So when the socket closes with a code that is not the
-  // gateway's own decision (4xxx: TERMINAL_CLOSE, 4003) - 1001 on shutdown,
-  // 1006 when the network or the process drops, 1011-1013, ... - the page polls
+  // reconnect (src/client/src/Net/Reconnect.cpp) never runs in gateway mode:
+  // it only follows a typed login, and here the login is automatic, so the
+  // client just prints "You have been disconnected" and stays there. So when
+  // the socket closes with a code that is not a terminal gateway decision
+  // (TERMINAL_CLOSE) - 1001 on shutdown, 1006 when the network or the process
+  // drops, 1011-1013, 4003 when the GameServer ended the session on its own
+  // (CloseClient), a half-open socket (HALF_OPEN_MS) ... - the page polls
   // GET /healthz and reloads once it answers {ok:true}; the new page logs in
-  // again. Our own closes (disconnect, connect, exit) never get here: they bump
-  // `gen` first, and exit also sets `exiting`.
+  // again. Our own closes never get here: disconnect, connect and exit bump
+  // `gen` first (so do the client's intentional 4003 cases, "Switch server"
+  // and a GM /disconnect: its Recv_LogOut closes the socket before the
+  // gateway's close arrives), and exit also sets `exiting`. Other 4xxx codes
+  // (none today) only show a toast.
   var RECOVERY_POLL_MS = 3000;
   var RECOVERY_LIMIT_MS = 10 * 60 * 1000;
-  var RECOVERY_MSG = 'Server restarting - reconnecting automatically...';
+  var RESTART_MSG = 'Server restarting - reconnecting automatically...';  // 1001: the gateway is shutting down
+  var LOST_MSG = 'Connection lost - reconnecting automatically...';       // anything else
+  // Half-open detection: a socket whose peer vanished (network switch, NAT or
+  // proxy timeout, sleep) can stay OPEN for minutes with nothing arriving, and
+  // browsers answer the gateway's pings without telling the page. The gateway
+  // also sends a small text frame every 20 s (gateway/server.cjs KEEPALIVE_TEXT),
+  // so an open socket silent for HALF_OPEN_MS is closed here and recovered.
+  var HALF_OPEN_MS = 45000;
+  var HALF_OPEN_CHECK_MS = 5000;
+  var lastRx = 0;         // Date.now() of the current socket's last message
+  var watchTimer = null;
   var unloading = false; // the browser closes the socket itself on unload
   var exiting = false;   // soloExitGame
   // While set, no other recovery starts: { timer, deadline, armed, done, reloading }.
@@ -1000,7 +1019,7 @@ window.muInstallAudio = function () {
   }
 
   // Returns true when a recovery runs (a new one or the one already running).
-  function startRecovery(opened) {
+  function startRecovery(opened, msg) {
     if (unloading || exiting || blocked) return false;
     if (recovery) {
       if (opened) recovery.armed = true;
@@ -1008,7 +1027,7 @@ window.muInstallAudio = function () {
     }
     recovery = { timer: null, deadline: Date.now() + RECOVERY_LIMIT_MS, armed: !!opened, done: false };
     console.log('[GatewayBridge] Waiting for the server to come back');
-    showRecoveryBox(RECOVERY_MSG);
+    showRecoveryBox(msg || LOST_MSG);
     recovery.timer = setTimeout(pollHealth, RECOVERY_POLL_MS);
     return true;
   }
@@ -1059,11 +1078,48 @@ window.muInstallAudio = function () {
     });
   }
 
+  function stopWatch() {
+    if (watchTimer) clearTimeout(watchTimer);
+    watchTimer = null;
+  }
+
+  // Runs every HALF_OPEN_CHECK_MS while the current socket is open.
+  function watchSocket() {
+    watchTimer = null;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (Date.now() - lastRx < HALF_OPEN_MS) {
+      watchTimer = setTimeout(watchSocket, HALF_OPEN_CHECK_MS);
+      return;
+    }
+    console.warn('[GatewayBridge] Nothing from the server for ' + (HALF_OPEN_MS / 1000) + ' s: closing the socket');
+    closeCurrent(1000, 'No data from the server'); // its own close event is then ignored (gen)
+    socketLost(1006, '', true);
+  }
+
+  // The current socket is gone (closed, or closed here as half-open).
+  function socketLost(code, reason, opened) {
+    if (Object.prototype.hasOwnProperty.call(TERMINAL_CLOSE, code)) {
+      blocked = TERMINAL_CLOSE[code];
+      showBlockedOverlay(blocked);
+    } else {
+      // Not a terminal gateway decision: a server restart, a lost connection or
+      // a session the GameServer ended (4003). Other 4xxx codes: a toast only.
+      var recovering = (code < 4000 || code > 4999 || code === 4003) &&
+        startRecovery(opened, code === 1001 ? RESTART_MSG : LOST_MSG);
+      if (!recovering && window.muShowToast) {
+        window.muShowToast(reason ? ('Disconnected: ' + reason) : 'Disconnected from the server', 4000);
+      }
+    }
+    if (runtimeReady && Module._mu_net_push_disconnect) Module._mu_net_push_disconnect();
+    checkSession(true);
+  }
+
   function closeCurrent(code, reason) {
     var old = ws;
     ws = null;
     gen++;
     pendingOut = [];
+    stopWatch();
     if (old && (old.readyState === WebSocket.CONNECTING || old.readyState === WebSocket.OPEN)) {
       try { old.close(code || 1000, reason || ''); } catch (e) { }
     }
@@ -1093,33 +1149,28 @@ window.muInstallAudio = function () {
       sock.onopen = function () {
         if (myGen !== gen) return;
         opened = true;
-        // The client's own reconnect got through: the page need not reload.
+        // A reconnect got through: the page need not reload.
         if (recovery && !recovery.reloading) cancelRecovery();
+        lastRx = Date.now();
+        stopWatch();
+        watchTimer = setTimeout(watchSocket, HALF_OPEN_CHECK_MS);
         var queued = pendingOut;
         pendingOut = [];
         for (var i = 0; i < queued.length; i++) sock.send(queued[i]);
       };
       sock.onmessage = function (ev) {
-        if (myGen !== gen || typeof ev.data === 'string') return;
+        if (myGen !== gen) return;
+        lastRx = Date.now();
+        if (typeof ev.data === 'string') return; // the gateway's keepalive (KEEPALIVE_TEXT)
         deliver(new Uint8Array(ev.data));
       };
       sock.onclose = function (ev) {
         if (myGen !== gen) return;
         ws = null;
         pendingOut = [];
+        stopWatch();
         console.log('[GatewayBridge] Socket closed:', ev.code, ev.reason);
-        if (Object.prototype.hasOwnProperty.call(TERMINAL_CLOSE, ev.code)) {
-          blocked = TERMINAL_CLOSE[ev.code];
-          showBlockedOverlay(blocked);
-        } else {
-          // Not a gateway decision (4xxx): a server restart or a lost connection.
-          var recovering = (ev.code < 4000 || ev.code > 4999) && startRecovery(opened);
-          if (!recovering && window.muShowToast) {
-            window.muShowToast(ev.reason ? ('Disconnected: ' + ev.reason) : 'Disconnected from the server', 4000);
-          }
-        }
-        if (runtimeReady && Module._mu_net_push_disconnect) Module._mu_net_push_disconnect();
-        checkSession(true);
+        socketLost(ev.code, ev.reason, opened);
       };
     },
     send: function (uint8Data) {
@@ -1844,3 +1895,48 @@ var Module = {
 // Gateway mode (section 4w): postRun runs right after main() filled the realm table.
 if (window.muKeepServerRealm) Module.postRun = [window.muKeepServerRealm];
 window.Module = Module;
+
+// ── 7. Clipboard paste into the client's text boxes (both modes) ────────────
+// The client's keydown handler (shell_login.cpp on_key) turns Ctrl+V into a
+// plain 'v' WM_CHAR and calls preventDefault, so the browser never fires
+// 'paste'. Keep Ctrl/Cmd+V away from it (this listener is registered before
+// main() adds its own window capture listener, so it runs first), then feed
+// the pasted text through _mu_key, the same WM_CHAR path the touch keyboard
+// uses. The client drops characters when no text box is active and clamps
+// each box to its own length, so nothing here needs to know the focus.
+// shortcut: Safari may not fire 'paste' while no editable element has the
+// focus (the canvas has it), so Ctrl/Cmd+V there does nothing; upgrade: focus
+// a hidden <textarea> on Ctrl/Cmd+V and read its value on 'input'.
+window.muPasteText = function (text) {
+  var M = window.Module;
+  if (!M || !M._mu_key || typeof text !== 'string') return 0;
+  if (text.normalize) text = text.normalize('NFC');
+  // Enter would submit the login or send/close the chat, Tab moves the field.
+  text = text.replace(/[\r\n\t\v\f\u0085\u2028\u2029]+/g, ' ').trim();
+  var sent = 0;
+  for (var i = 0; i < text.length && sent < 255; i++) {
+    var c = text.charCodeAt(i);
+    // The client takes single-byte Latin-1: 0x20..0x7E and 0xA0..0xFF.
+    if ((c >= 0x20 && c < 0x7F) || (c >= 0xA0 && c <= 0xFF)) {
+      M._mu_key(1, -1, c); // vk -1: no GetAsyncKeyState latch, only WM_CHAR
+      sent++;
+    }
+  }
+  return sent;
+};
+
+window.addEventListener('keydown', function (e) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  var k = e.key || '';
+  if (k !== 'v' && k !== 'V' && !(e.code === 'KeyV' && !/^[a-z]$/i.test(k))) return;
+  e.stopImmediatePropagation(); // no 'v' typed, no preventDefault: 'paste' follows
+}, true);
+
+document.addEventListener('paste', function (e) {
+  var t = e.target;
+  if (t && t.closest && t.closest('input, textarea, [contenteditable]')) return;
+  var text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+  if (!text) return;
+  e.preventDefault();
+  window.muPasteText(text);
+});

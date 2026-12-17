@@ -52,6 +52,10 @@ function loadConfig() {
         difficulty: envInt('MU_DIFFICULTY', 0, 0, 5),
         allowRegister: envBool('MU_ALLOW_REGISTER', true),
         maxPlayers: envInt('MU_MAX_PLAYERS', 20, 1, 100), // StartUp.dat allows 100 users
+        // WebSocket ping + text keepalive period. Undocumented: only the e2e tests
+        // shorten it. web/app.js closes a socket silent for HALF_OPEN_MS (45 s), so
+        // it must stay well below that.
+        heartbeatMs: envInt('MU_HEARTBEAT_MS', 20000, 100, 20000),
         logDays: envInt('MU_LOG_DAYS', 14, 1, 3650),
         // Behind cloudflared every request comes from 127.0.0.1: trust
         // CF-Connecting-IP / X-Forwarded-* only when this is set.
@@ -72,7 +76,10 @@ const SESSION_TTL_MS = 7 * 24 * 3600 * 1000;
 const MAX_BODY_BYTES = 4096;
 const WS_MAX_PAYLOAD = 64 * 1024;          // client messages are re-framed into <= 2047-byte frames
 const WS_MAX_BUFFERED = 8 * 1024 * 1024;   // a client this far behind is dropped
-const HEARTBEAT_MS = 20000;
+// Text frame sent with every heartbeat ping. Browsers answer pings themselves
+// and never show them to the page, so web/app.js needs real messages to notice
+// a half-open connection; it ignores text frames (the game stream is binary).
+const KEEPALIVE_TEXT = 'k';
 const FRAME_RATE = 200;                    // client frames per second (sustained)
 const FRAME_BURST = 1000;
 const SCRYPT_RUNNING = 2;                  // concurrent password hashes (libuv threadpool has 4 threads)
@@ -93,6 +100,17 @@ const CLOSE = {
 
 function log(...args) {
     console.log(new Date().toISOString(), ...args);
+}
+
+// "1h02m03s" / "4m05s" / "6s".
+function formatDuration(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    if (h) return `${h}h${String(m).padStart(2, '0')}m${String(sec).padStart(2, '0')}s`;
+    if (m) return `${m}m${String(sec).padStart(2, '0')}s`;
+    return `${sec}s`;
 }
 
 function clientIp(cfg, req) {
@@ -691,6 +709,8 @@ async function main() {
     // Ends a connection with a close code: the GameServer session first
     // (saves the character), then the socket via onServerDisconnect.
     function kick(conn, [code, reason]) {
+        log(`[ws] ${conn.account}: closing with ${code} (${reason})` +
+            (conn.closeWith && conn.closeWith[0] !== code ? `; already closing with ${conn.closeWith[0]}` : ''));
         if (!conn.closeWith) conn.closeWith = [code, reason];
         if (conn.index >= 0) game.disconnect(conn);
         else closeSocket(conn);
@@ -750,7 +770,11 @@ async function main() {
             index: -1,
             out: [],
             alive: true,
-            closeWith: null,
+            closeWith: null,     // [code, reason]: the gateway ended the connection (kick, full, shutdown)
+            serverEnded: false,  // the GameServer closed the session on its own (CloseClient)
+            dropped: null,       // why the gateway terminated the socket without a close frame
+            startedAt: Date.now(),
+            gameIndex: -1,       // the GameServer index this socket got, if any
             splitter: new FrameSplitter(MAX_CLIENT_FRAME),
             tokens: FRAME_BURST,
             lastRefill: Date.now(),
@@ -758,22 +782,35 @@ async function main() {
                 if (ws.readyState !== WebSocket.OPEN) return;
                 if (ws.bufferedAmount > WS_MAX_BUFFERED) {
                     log(`[ws] ${conn.account}: client too slow, dropping`);
+                    conn.dropped = 'client too slow';
                     ws.terminate();
                     return;
                 }
                 ws.send(buf, { binary: true });
             },
             onServerDisconnect() {
+                if (!conn.closeWith && ws.readyState === WebSocket.OPEN) conn.serverEnded = true;
                 closeSocket(conn);
             },
         };
         conns.add(conn);
 
-        ws.on('close', () => {
+        ws.on('close', (code, reasonBuf) => {
+            // Who ended it: the gateway (kick, full, shutdown, no pong, too slow),
+            // the GameServer (CloseClient: reaches the browser as 4003) or the
+            // peer (the browser, a proxy or the network: usually 1000/1001/1005/1006).
+            // Decided before game.disconnect below, whose callback ends the session.
+            const by = conn.closeWith ? 'gateway' : conn.dropped ? `gateway (${conn.dropped})` :
+                conn.serverEnded ? 'gameserver' : 'peer';
+            const liveAtClose = conn.index >= 0;
             conns.delete(conn);
             if (byAccount.get(conn.account) === conn) byAccount.delete(conn.account);
             if (!shuttingDown && conn.index >= 0) game.disconnect(conn);
-            log(`[ws] ${conn.account} disconnected (${conns.size} connected)`);
+            const reason = String(reasonBuf || '').replace(/[^\x20-\x7e]/g, '?').slice(0, 80);
+            const session = liveAtClose ? 'live' : conn.gameIndex >= 0 ? 'already ended' : 'never started';
+            log(`[ws] ${conn.account} disconnected: code ${code}${reason ? ` (${reason})` : ''}, by ${by}, ` +
+                `game session ${session}, connected ${formatDuration(Date.now() - conn.startedAt)} ` +
+                `(${conns.size} connected)`);
         });
         ws.on('error', (err) => log(`[ws] ${conn.account} socket error: ${err.message}`));
         ws.on('pong', () => { conn.alive = true; });
@@ -793,13 +830,17 @@ async function main() {
             closeSocket(conn);
             return;
         }
+        conn.gameIndex = index;
         log(`[ws] ${conn.account} connected from ${conn.ip} as index ${index} (${conns.size} connected)`);
 
         ws.on('message', (data, isBinary) => {
             // Nothing reaches the GameServer once the gateway or this socket is closing
             // (ws still emits messages in CLOSING; the final saves are already done).
             if (shuttingDown || conn.index < 0 || ws.readyState !== WebSocket.OPEN) return;
-            if (!isBinary) return kick(conn, CLOSE.PROTOCOL);
+            if (!isBinary) {
+                log(`[ws] ${conn.account}: text message`);
+                return kick(conn, CLOSE.PROTOCOL);
+            }
             let frames;
             try {
                 frames = conn.splitter.push(data);
@@ -829,13 +870,17 @@ async function main() {
         for (const conn of conns) {
             if (!conn.alive) {
                 log(`[ws] ${conn.account}: no pong, terminating`);
+                conn.dropped = 'no pong';
                 conn.ws.terminate();
                 continue;
             }
             conn.alive = false;
-            if (conn.ws.readyState === WebSocket.OPEN) conn.ws.ping();
+            if (conn.ws.readyState === WebSocket.OPEN) {
+                conn.ws.ping();
+                conn.ws.send(KEEPALIVE_TEXT);
+            }
         }
-    }, HEARTBEAT_MS);
+    }, cfg.heartbeatMs);
 
     const housekeeping = setInterval(() => {
         sessions.prune();

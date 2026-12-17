@@ -33,6 +33,7 @@ class FakeWebSocket {
     // Test helpers driving the socket.
     _open() { this.readyState = FakeWebSocket.OPEN; this.onopen && this.onopen({}); }
     _message(bytes) { this.onmessage && this.onmessage({ data: Uint8Array.from(bytes).buffer }); }
+    _text(s) { this.onmessage && this.onmessage({ data: s }); } // the gateway's keepalive
     _close(code, reason) {
         this.readyState = FakeWebSocket.CLOSED;
         const ev = { code, reason };
@@ -303,7 +304,10 @@ function serverClose(sandbox, code, reason = '', open = true) {
     return ws;
 }
 
-for (const [code, reason] of [[1001, 'Server is shutting down'], [1006, ''], [1011, ''], [1012, '']]) {
+const RESTART_MSG = 'Server restarting - reconnecting automatically...';
+const LOST_MSG = 'Connection lost - reconnecting automatically...';
+
+for (const [code, reason] of [[1001, 'Server is shutting down'], [1006, ''], [1011, ''], [1012, ''], [4003, 'Disconnected by the server']]) {
     test(`gateway mode: close ${code} waits for /healthz and reloads once the server is back`, async () => {
         const health = healthAnswers(HEALTH_DOWN, () => Promise.reject(new TypeError('Failed to fetch')), HEALTH_UP);
         const toasts = [];
@@ -315,7 +319,7 @@ for (const [code, reason] of [[1001, 'Server is shutting down'], [1006, ''], [10
         const box = elements.muReconnect;
         assert.ok(box, 'reconnect box shown');
         assert.match(box.className, /\bmu-toast\b/);
-        assert.equal(box.children[0].textContent, 'Server restarting - reconnecting automatically...');
+        assert.equal(box.children[0].textContent, code === 1001 ? RESTART_MSG : LOST_MSG, 'only 1001 says the server restarts');
         assert.equal(box.children[1].textContent, 'Reload now');
         assert.equal(toasts.length, 0, 'no generic "Disconnected" toast on top of it');
 
@@ -365,11 +369,15 @@ test('gateway mode: one recovery loop at a time; a socket that opens again ends 
 
     // Its next attempt gets through: no reload needed.
     sandbox.soloBridge.connect(0);
-    FakeWebSocket.instances[FakeWebSocket.instances.length - 1]._open();
+    const ws = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+    ws._open();
     assert.equal(elements.muReconnect, undefined, 'box removed');
-    assert.equal(clock.pending(), 0, 'no poll pending');
-    clock.tick(60000);
-    await settle();
+    assert.equal(clock.pending(), 1, 'no poll pending, only the half-open check');
+    for (let i = 0; i < 6; i++) {
+        clock.tick(10000);
+        ws._text('k');
+        await settle();
+    }
     assert.equal(healthPolls(fetches), 1);
     assert.equal(sandbox.reloaded, undefined);
 });
@@ -425,15 +433,37 @@ test('gateway mode: the recovery gives up after 10 minutes and keeps the Reload 
     assert.equal(healthPolls(fetches), 200);
 });
 
-test('gateway mode: closes 4003 and 1000 from elsewhere: only 4xxx skips the recovery', async () => {
-    let app = loadApp({ gateway: { ws: '/ws' } });
-    const toasts = [];
+test('gateway mode: 4003 (the GameServer ended the session) recovers; other non-terminal 4xxx only toast; 1000 from elsewhere recovers', async () => {
+    // 4003 reaching onclose: the client did not expect it (its own Switch server /
+    // GM disconnect close the socket first), so the page reloads once healthy.
+    let app = loadApp({ gateway: { ws: '/ws' }, healthFetch: healthAnswers(HEALTH_UP).fn });
+    let toasts = [];
     app.sandbox.muShowToast = (m) => toasts.push(m);
     serverClose(app.sandbox, 4003, 'Disconnected by the server');
+    assert.equal(app.elements.muReconnect.children[0].textContent, LOST_MSG);
+    assert.equal(app.elements.muSessionEnded, undefined, 'not terminal');
+    app.clock.tick(3000);
+    await settle();
+    assert.equal(healthPolls(app.fetches), 1);
+    assert.equal(app.sandbox.reloads, 1, 'reloaded: the new page logs in again');
+    assert.deepEqual(toasts, []);
+
+    // A 4003 for a socket that never opened (refused at once): no reload while healthy.
+    app = loadApp({ gateway: { ws: '/ws' }, healthFetch: healthAnswers(HEALTH_UP).fn });
+    serverClose(app.sandbox, 4003, 'Disconnected by the server', false);
+    app.clock.tick(6000);
+    await settle();
+    assert.equal(app.sandbox.reloaded, undefined);
+
+    // An unknown 4xxx (no such code today): a toast, no polling.
+    app = loadApp({ gateway: { ws: '/ws' } });
+    toasts = [];
+    app.sandbox.muShowToast = (m) => toasts.push(m);
+    serverClose(app.sandbox, 4005, 'Something else');
     app.clock.tick(60000);
     await settle();
-    assert.equal(healthPolls(app.fetches), 0, '4003: the gateway ended the session');
-    assert.deepEqual(toasts, ['Disconnected: Disconnected by the server']);
+    assert.equal(healthPolls(app.fetches), 0);
+    assert.deepEqual(toasts, ['Disconnected: Something else']);
 
     // A 1000 on the current socket did not come from this page (its own closes bump gen).
     app = loadApp({ gateway: { ws: '/ws' } });
@@ -568,7 +598,7 @@ test('gateway mode: an Access redirect of /api/session reloads the page, at most
     assert.equal(sandbox.reloaded, true);
 });
 
-test('gateway mode: a network error of the session check reloads only after a socket close', async () => {
+test('gateway mode: a network error of the session check reloads only after a socket close that starts no recovery', async () => {
     const sessionStorage = fakeSessionStorage();
     const { sandbox } = loadApp({
         gateway: { ws: '/ws' },
@@ -577,8 +607,101 @@ test('gateway mode: a network error of the session check reloads only after a so
     });
     await flush();
     assert.equal(sandbox.reloaded, undefined, 'not on page load');
-    await dropSocket(sandbox);
+    serverClose(sandbox, 4005, 'Something else'); // a toast, no recovery
+    await flush();
     assert.equal(sandbox.reloaded, true, 'after the socket closed');
+});
+
+test('gateway mode: a network error of the session check never reloads while a recovery runs; pollHealth decides', async () => {
+    const sessionStorage = fakeSessionStorage();
+    const health = healthAnswers(HEALTH_DOWN, HEALTH_UP);
+    const { sandbox, clock, elements } = loadApp({
+        gateway: { ws: '/ws' },
+        sessionFetch: () => Promise.reject(new TypeError('Failed to fetch')),
+        healthFetch: health.fn,
+        globals: { sessionStorage },
+    });
+    await dropSocket(sandbox); // 1006: the recovery starts
+    await settle();
+    assert.equal(sandbox.reloaded, undefined, 'no reload from the session check');
+    assert.ok(elements.muReconnect);
+    clock.tick(3000);
+    await settle();
+    assert.equal(sandbox.reloaded, undefined, '/healthz down: keeps waiting');
+    clock.tick(3000);
+    await settle();
+    assert.equal(sandbox.reloads, 1, 'reloaded by the recovery once the server is up');
+});
+
+test('gateway mode: offline (navigator.onLine false), a failed session check never reloads', async () => {
+    const sessionStorage = fakeSessionStorage();
+    const { sandbox } = loadApp({
+        gateway: { ws: '/ws' },
+        sessionFetch: () => Promise.reject(new TypeError('Failed to fetch')),
+        navigator: { onLine: false },
+        globals: { sessionStorage },
+    });
+    serverClose(sandbox, 4005, 'Something else'); // no recovery either
+    await settle();
+    assert.equal(sandbox.reloaded, undefined);
+});
+
+// ── Half-open sockets ──────────────────────────────────────────────────────
+
+test('gateway mode: an open socket silent for 45 s is closed and recovered; keepalives and data keep it', async () => {
+    const health = healthAnswers(HEALTH_UP);
+    const { sandbox, clock, pushes, fetches, elements } = loadApp({ gateway: { ws: '/ws' }, healthFetch: health.fn });
+    const bridge = sandbox.soloBridge;
+    bridge.flushQueue();
+    bridge.connect(0);
+    const ws = FakeWebSocket.instances[0];
+    assert.equal(clock.pending(), 0, 'no check before the socket opens');
+    ws._open();
+
+    // Text keepalives and game data both count; text is not passed to the client.
+    for (let i = 0; i < 5; i++) {
+        clock.tick(20000);
+        if (i % 2) ws._message([0xC1, 3, 1]); else ws._text('k');
+    }
+    assert.equal(ws.closedWith, null, '100 s with a message every 20 s: still open');
+    assert.deepEqual(pushes.map((p) => Array.from(p)), [[0xC1, 3, 1], [0xC1, 3, 1]], 'only binary data reaches the client');
+    assert.equal(elements.muReconnect, undefined);
+
+    // Then nothing: closed at the first check (every 5 s since the open) 45 s or more after the last message.
+    clock.tick(44999);
+    assert.equal(ws.closedWith, null, 'not before 45 s');
+    clock.tick(1);
+    assert.deepEqual(ws.closedWith, [1000, 'No data from the server']);
+    assert.equal(pushes[pushes.length - 1], 'disconnect', 'the client sees FD_CLOSE');
+    assert.equal(elements.muReconnect.children[0].textContent, LOST_MSG);
+    assert.equal(clock.pending(), 1, 'only the /healthz poll');
+
+    // The browser's close event for it comes later and is ignored.
+    const n = pushes.length;
+    ws._close(1006, '');
+    assert.equal(pushes.length, n);
+
+    clock.tick(3000);
+    await settle();
+    assert.equal(healthPolls(fetches), 1);
+    assert.equal(sandbox.reloads, 1, 'reloaded once the server answers');
+});
+
+test('gateway mode: the half-open check stops with the socket (disconnect, close)', () => {
+    const { sandbox, clock, pushes } = loadApp({ gateway: { ws: '/ws' } });
+    const bridge = sandbox.soloBridge;
+    bridge.flushQueue();
+    bridge.connect(0);
+    FakeWebSocket.instances[0]._open();
+    bridge.disconnect();
+    assert.equal(clock.pending(), 0, 'disconnect');
+    bridge.connect(0);
+    const ws = FakeWebSocket.instances[1];
+    ws._open();
+    ws._close(4001, 'x');
+    assert.equal(clock.pending(), 0, 'close');
+    clock.tick(120000);
+    assert.deepEqual(pushes, ['disconnect']);
 });
 
 test('gateway mode: without sessionStorage nothing guards a loop, so it never reloads', async () => {
@@ -595,7 +718,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login122$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login123$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);
@@ -1166,4 +1289,67 @@ test('Options > Font changes are kept across loads; the automatic size is not pi
     const next = loadFont({ saved: localStorage.data.muFontHeight });
     next.sandbox.muTuneFont();
     assert.equal(fontSection(next.FS.files['/config.ini']).FontHeight, '20');
+});
+
+// ── Clipboard paste ─────────────────────────────────────────────────────────
+function loadPaste(gateway = null) {
+    const app = loadApp({ gateway });
+    const keys = [];
+    app.sandbox.Module._mu_key = (...a) => keys.push(a);
+    const keydown = (ev) => {
+        const e = { ctrlKey: false, metaKey: false, altKey: false, key: '', code: '', stopped: false,
+            stopImmediatePropagation() { this.stopped = true; }, ...ev };
+        (app.winListeners.keydown || []).filter((l) => l.capture).forEach((l) => l.fn(e));
+        return e;
+    };
+    const paste = (text, target = { closest: () => null }) => {
+        const e = { target, prevented: false, clipboardData: { getData: (t) => (t === 'text/plain' ? text : '') },
+            preventDefault() { this.prevented = true; } };
+        (app.docListeners.paste || []).forEach((l) => l.fn(e));
+        return e;
+    };
+    return { ...app, keys, keydown, paste };
+}
+
+test('paste: Ctrl+V and Cmd+V never reach the client keydown handler; other keys do', () => {
+    const { keydown } = loadPaste();
+    assert.equal(keydown({ ctrlKey: true, key: 'v', code: 'KeyV' }).stopped, true);
+    assert.equal(keydown({ metaKey: true, key: 'v', code: 'KeyV' }).stopped, true);
+    assert.equal(keydown({ ctrlKey: true, key: 'V', shiftKey: true, code: 'KeyV' }).stopped, true);
+    assert.equal(keydown({ ctrlKey: true, key: 'м', code: 'KeyV' }).stopped, true, 'non-Latin layout');
+    assert.equal(keydown({ key: 'v', code: 'KeyV' }).stopped, false, 'plain v is typed');
+    assert.equal(keydown({ ctrlKey: true, altKey: true, key: 'v', code: 'KeyV' }).stopped, false, 'AltGr');
+    assert.equal(keydown({ ctrlKey: true, key: 'c', code: 'KeyC' }).stopped, false);
+    assert.equal(keydown({ ctrlKey: true, key: 'v', code: 'KeyB' }).stopped, true, 'Dvorak: key wins');
+    assert.equal(keydown({ ctrlKey: true, key: 'b', code: 'KeyV' }).stopped, false, 'Dvorak: Ctrl+B left alone');
+});
+
+test('paste: text goes through _mu_key as WM_CHARs, sanitized', () => {
+    const { keys, paste } = loadPaste();
+    const e = paste('  /make 1 2\r\nñá€\tok\u0007 ');
+    assert.equal(e.prevented, true);
+    assert.deepEqual(keys.map(([d, vk]) => [d, vk]).every(([d, vk]) => d === 1 && vk === -1), true);
+    assert.equal(String.fromCharCode(...keys.map((k) => k[2])), '/make 1 2 ñá ok');
+});
+
+test('paste: decomposed accents are composed; length is capped at 255', () => {
+    const { keys, paste } = loadPaste();
+    paste('n\u0303');
+    assert.deepEqual(keys.map((k) => k[2]), [0xF1]);
+    keys.length = 0;
+    paste('x'.repeat(1000));
+    assert.equal(keys.length, 255);
+});
+
+test('paste: empty clipboard, HTML inputs and a missing module are left alone; gateway mode pastes too', () => {
+    const { sandbox, keys, paste } = loadPaste();
+    assert.equal(paste('').prevented, false);
+    assert.equal(paste('abc', { closest: () => ({}) }).prevented, false);
+    assert.equal(keys.length, 0);
+    delete sandbox.Module._mu_key;
+    assert.equal(sandbox.muPasteText('abc'), 0);
+
+    const gw = loadPaste({ ws: '/ws' });
+    assert.equal(gw.paste('hi').prevented, true);
+    assert.equal(String.fromCharCode(...gw.keys.map((k) => k[2])), 'hi');
 });
