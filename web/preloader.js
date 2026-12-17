@@ -106,18 +106,11 @@
 
   // Minimum on-screen time and smooth, never-decreasing progress animation.
   // Desktop & standalone PWA launches read assets from local disk/cache, so they
-  // use a short smooth fade offline and give the promo iframe time to show when online.
+  // use a short smooth fade.
   var isDesktopRuntime = !!(window.muDesktop || window.location.protocol === 'app:');
   var isStandaloneRuntime = isDesktopRuntime || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
   function getPreloaderMinMs() {
-    if (isDesktopRuntime) {
-      var embedFrame = document.getElementById('muEmbedFrame');
-      var embedActive = !!(embedFrame && (
-        (embedFrame.style.display !== 'none' && embedFrame.src && embedFrame.src !== 'about:blank') ||
-        (embedFrame.dataset && embedFrame.dataset.embedPending === '1')
-      ));
-      return embedActive ? 3500 : 800;
-    }
+    if (isDesktopRuntime) return 800;
     return isStandaloneRuntime ? 2000 : 15000;
   }
   var preloaderStart = Date.now();

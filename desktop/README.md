@@ -2,7 +2,7 @@
 
 Wraps the self-contained WebAssembly client and WebAssembly GameServer inside a standalone Electron desktop application for **Windows** and **macOS**, with:
 
-- **Zero-network local loopback HTTP server (`http://127.0.0.1`)** (Secure Context for Web Crypto AES-256-GCM, WebAssembly streaming, Web Workers, and optional online promo/analytics when connected to the internet).
+- **Zero-network local loopback HTTP server (`http://127.0.0.1`)** (Secure Context for Web Crypto AES-256-GCM, WebAssembly streaming, and Web Workers).
 - **Local disk saves** stored outside browser storage (`%APPDATA%\MU Online Solo Classic\saves\` on Windows, `~/Library/Application Support/MU Online Solo Classic/saves/` on macOS) with atomic writes and `.bak` rolling backups.
 - **Portable mode support**: placing a `portable.txt` file next to the executable (or using a portable launcher) stores saves in `./saves` beside the binary.
 - **Graceful auto-save on quit**: closing the window, `Alt+F4`, or `Cmd+Q` flushes active GameServer state and writes encrypted `.musav` files before exiting.

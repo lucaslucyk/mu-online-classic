@@ -1,86 +1,6 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <!-- Google tag (gtag.js) - active when online across Web, PWA, and Desktop with client_channel attributes -->
-    <script>
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      window.gtag = gtag;
-      (function () {
-        var analyticsStarted = false;
-        function startAnalytics() {
-          if (analyticsStarted || navigator.onLine === false) return;
-          analyticsStarted = true;
-
-          var isDesktop = !!(window.muDesktop && window.muDesktop.isDesktop) || window.location.protocol === 'app:';
-          var desktopOs = (window.muDesktop && window.muDesktop.platform) || 'web';
-          var isPwa = !isDesktop && (
-            (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
-            window.navigator.standalone === true
-          );
-          var clientType = isDesktop ? 'desktop' : (isPwa ? 'pwa' : 'web');
-          var osLabel = desktopOs === 'darwin' ? 'mac' : (desktopOs === 'win32' ? 'win' : desktopOs);
-          var clientChannel = isDesktop ? ('desktop_' + osLabel) : (isPwa ? 'pwa' : 'web');
-
-          var s = document.createElement('script');
-          s.async = true;
-          s.src = 'https://www.googletagmanager.com/gtag/js?id=G-WBJ27663Y2';
-          s.onerror = function () { /* Ignore offline/blocked GA silently */ };
-          document.head.appendChild(s);
-
-          gtag('js', new Date());
-          gtag('set', 'user_properties', {
-            client_type: clientType,
-            client_channel: clientChannel,
-            desktop_os: desktopOs
-          });
-          gtag('set', {
-            client_type: clientType,
-            client_channel: clientChannel,
-            desktop_os: desktopOs
-          });
-
-          var cfg = {
-            client_type: clientType,
-            client_channel: clientChannel,
-            desktop_os: desktopOs
-          };
-
-          if (isDesktop) {
-            cfg.page_location = 'https://andvolodko.github.io/mu-online-solo-classic/?client=desktop&os=' + encodeURIComponent(osLabel);
-            // Check if document.cookie works on app://; fallback to persistent localStorage client_id if not
-            var cookiesOk = false;
-            try {
-              document.cookie = '_mu_ga_test=1; SameSite=Lax; path=/';
-              cookiesOk = document.cookie.indexOf('_mu_ga_test=1') !== -1;
-            } catch (_e) {}
-            if (!cookiesOk) {
-              try {
-                var cid = localStorage.getItem('mu_ga_client_id');
-                if (!cid) {
-                  cid = (typeof crypto !== 'undefined' && crypto.randomUUID)
-                    ? crypto.randomUUID()
-                    : (Date.now() + '.' + Math.floor(Math.random() * 1e9));
-                  localStorage.setItem('mu_ga_client_id', cid);
-                }
-                cfg.client_storage = 'none';
-                cfg.client_id = cid;
-              } catch (_lsErr) {}
-            }
-          } else if (isPwa) {
-            cfg.page_location = 'https://andvolodko.github.io/mu-online-solo-classic/?client=pwa';
-          }
-
-          gtag('config', 'G-WBJ27663Y2', cfg);
-        }
-
-        if (navigator.onLine === false) {
-          window.addEventListener('online', startAnalytics, { once: true });
-        } else {
-          startAnalytics();
-        }
-      })();
-    </script>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
     <title>MU Online Solo Classic</title>
@@ -135,7 +55,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png?v=2">
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png?v=2">
     <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2">
-    <link rel="manifest" href="manifest.webmanifest?v=login119">
+    <link rel="manifest" href="manifest.webmanifest?v=login121">
     <meta name="theme-color" content="#08090d">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -150,63 +70,13 @@
         document.head.appendChild(link);
       })();
     </script>
-    <link rel="stylesheet" href="style.css?v=login119">
+    <link rel="stylesheet" href="style.css?v=login121">
   </head>
   <body>
     <!-- Fullscreen MU Preloader -->
     <div id="muPreloader" class="mu-preloader">
       <div class="mu-preloader-bg"></div>
       <canvas id="muParticleCanvas" class="mu-particle-canvas"></canvas>
-      <iframe id="muEmbedFrame" class="mu-embed-frame" data-src="https://mu-online-solo-classic.digitalsplace.com/?embed=1" title="MU Online Solo Classic" loading="eager" referrerpolicy="no-referrer" style="display:none"></iframe>
-      <script>
-        (function () {
-          var isEmbed = document.documentElement.classList.contains('mu-embed-mode');
-          var frame = document.getElementById('muEmbedFrame');
-          if (!frame || !frame.dataset || !frame.dataset.src || isEmbed) return;
-
-          var embedUrl = frame.dataset.src;
-          var hideFrame = function () {
-            delete frame.dataset.embedPending;
-            frame.style.display = 'none';
-            try { frame.src = 'about:blank'; } catch (_e) {}
-          };
-
-          if (window.muDesktop && window.muDesktop.onEmbedLoadFailed) {
-            window.muDesktop.onEmbedLoadFailed(hideFrame);
-          }
-          frame.addEventListener('error', hideFrame);
-
-          if (navigator.onLine === false) return;
-
-          var showWhenLoaded = function () {
-            frame.dataset.embedPending = '1';
-            frame.onload = function () {
-              delete frame.dataset.embedPending;
-              frame.style.display = '';
-            };
-            frame.src = embedUrl;
-          };
-
-          if (window.muDesktop && window.muDesktop.probeUrl) {
-            window.muDesktop.probeUrl(embedUrl).then(function (res) {
-              if (res && res.ok) showWhenLoaded();
-            }).catch(function () {});
-          } else {
-            var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-            var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 2500) : null;
-            fetch(embedUrl, {
-              mode: 'no-cors',
-              cache: 'no-store',
-              signal: ctrl ? ctrl.signal : undefined
-            }).then(function () {
-              if (timer) clearTimeout(timer);
-              showWhenLoaded();
-            }).catch(function () {
-              if (timer) clearTimeout(timer);
-            });
-          }
-        })();
-      </script>
 
       <div class="mu-preloader-card">
         <!-- Strict Modern Title -->
@@ -253,36 +123,6 @@
           <span class="mu-realm-dot"></span>
           <span class="mu-realm-label" id="muRealmLabel">ARCADIA [EASY] (300x)</span>
         </div>
-
-        <div class="mu-top-sep"></div>
-
-        <!-- Real Server External Link -->
-        <a id="muLinkRealServer" class="mu-top-btn mu-btn-real-server" href="https://muonline.digitalsplace.com/?utm_source=solo-classic&utm_medium=referral&utm_campaign=play-online&utm_content=topbar" target="_blank" rel="noopener noreferrer" title="Play Online (Mu DigitalsPlace 0.97k Multiplayer)" aria-label="Play Online">
-          <svg class="mu-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="10"></circle>
-            <line x1="2" y1="12" x2="22" y2="12"></line>
-            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-          </svg>
-          <span class="mu-btn-text">Play Online</span>
-          <svg class="mu-btn-icon-ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-            <polyline points="15 3 21 3 21 9"></polyline>
-            <line x1="10" y1="14" x2="21" y2="3"></line>
-          </svg>
-        </a>
-
-        <!-- Support Donatello Link -->
-        <a id="muLinkSupport" class="mu-top-btn mu-btn-support" href="https://donatello.to/andvolodko" target="_blank" rel="noopener noreferrer" title="Support (donatello.to/andvolodko)" aria-label="Support">
-          <svg class="mu-btn-icon mu-icon-heart" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
-          </svg>
-          <span class="mu-btn-text">Support</span>
-          <svg class="mu-btn-icon-ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-            <polyline points="15 3 21 3 21 9"></polyline>
-            <line x1="10" y1="14" x2="21" y2="3"></line>
-          </svg>
-        </a>
       </div>
 
       <div class="mu-topbar-right">
@@ -320,7 +160,7 @@
         <div class="mu-top-sep"></div>
 
         <!-- Auto-Attack Play / Stop Toggle Button -->
-        <button id="muBtnAutoAttack" class="mu-top-btn mu-btn-auto" type="button" title="Start Auto-Attack (Hold RMB at Center)" aria-label="Auto-Attack Toggle">
+        <button id="muBtnAutoAttack" class="mu-top-btn mu-btn-auto" type="button" title="Start Auto-Attack (Hold RMB at Center; click the game to stop)" aria-label="Auto-Attack Toggle">
           <!-- Play Icon (idle) -->
           <svg class="mu-btn-icon mu-icon-play" viewBox="0 0 24 24" fill="currentColor">
             <polygon points="6 4 20 12 6 20 6 4"></polygon>
@@ -345,7 +185,7 @@
         <div class="mu-top-sep"></div>
 
         <!-- GitHub Issues Link -->
-        <a id="muLinkIssues" class="mu-top-btn" href="https://github.com/andvolodko/mu-online-solo-classic/issues" target="_blank" rel="noopener noreferrer" title="GitHub Issues (Report bugs & feature requests)" aria-label="GitHub Issues">
+        <a id="muLinkIssues" class="mu-top-btn" href="https://github.com/lucaslucyk/mu-online-classic/issues" target="_blank" rel="noopener noreferrer" title="GitHub Issues (Report bugs & feature requests)" aria-label="GitHub Issues">
           <svg class="mu-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="10"></circle>
             <line x1="12" y1="8" x2="12" y2="12"></line>
@@ -355,7 +195,7 @@
         </a>
 
         <!-- GitHub Discussions Link -->
-        <a id="muLinkDiscussions" class="mu-top-btn" href="https://github.com/andvolodko/mu-online-solo-classic/discussions" target="_blank" rel="noopener noreferrer" title="GitHub Discussions (Community chat & ideas)" aria-label="GitHub Discussions">
+        <a id="muLinkDiscussions" class="mu-top-btn" href="https://github.com/lucaslucyk/mu-online-classic/discussions" target="_blank" rel="noopener noreferrer" title="GitHub Discussions (Community chat & ideas)" aria-label="GitHub Discussions">
           <svg class="mu-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14 9a2 2 0 0 1-2 2H6l-3 3V4a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2z"></path>
             <path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"></path>
@@ -869,15 +709,15 @@
     </div>
 
     <!-- Unthrottled Background Worker Timer (AFK Progression Support) -->
-    <script src="bg_timer.js?v=login119"></script>
+    <script src="bg_timer.js?v=login121"></script>
 
     <!-- Preloader Lifecycle & Dynamic Particles -->
-    <script src="preloader.js?v=login119"></script>
+    <script src="preloader.js?v=login121"></script>
 
     <!-- Application Controller & Client/Server Worker Bridge -->
-    <script src="app.js?v=login119"></script>
+    <script src="app.js?v=login121"></script>
 
     <!-- WebGL2 WebAssembly Game Client Core -->
-    <script async type="text/javascript" src="shell_login.js?t=login119"></script>
+    <script async type="text/javascript" src="shell_login.js?t=login121"></script>
   </body>
 </html>

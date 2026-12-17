@@ -10,14 +10,6 @@ contextBridge.exposeInMainWorld('muDesktop', {
   exportSaveDialog: (realm, container) => ipcRenderer.invoke('mu:export-save-dialog', realm, container),
   openSavesFolder: () => ipcRenderer.invoke('mu:open-saves-folder'),
   toggleFullscreen: () => ipcRenderer.invoke('mu:toggle-fullscreen'),
-  probeUrl: (url) => ipcRenderer.invoke('mu:probe-url', url),
-
-  onEmbedLoadFailed: (callback) => {
-    if (typeof callback !== 'function') return () => {};
-    const handler = (_event, url) => callback(url);
-    ipcRenderer.on('mu:embed-load-failed', handler);
-    return () => ipcRenderer.removeListener('mu:embed-load-failed', handler);
-  },
 
   onQuitSaveRequest: (callback) => {
     if (typeof callback !== 'function') return () => {};

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, net, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
@@ -318,35 +318,6 @@ function registerIpcHandlers() {
     mainWindow.setFullScreen(next);
     return next;
   });
-
-  ipcMain.handle('mu:probe-url', async (_event, targetUrl) => {
-    if (typeof targetUrl !== 'string' || !/^https?:\/\//i.test(targetUrl)) {
-      return { ok: false };
-    }
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2500);
-      try {
-        let resp = await net.fetch(targetUrl, {
-          method: 'HEAD',
-          redirect: 'follow',
-          signal: controller.signal
-        });
-        if (resp.status === 405 || resp.status === 501) {
-          resp = await net.fetch(targetUrl, {
-            method: 'GET',
-            redirect: 'follow',
-            signal: controller.signal
-          });
-        }
-        return { ok: resp.status >= 200 && resp.status < 400, status: resp.status };
-      } finally {
-        clearTimeout(timer);
-      }
-    } catch (_err) {
-      return { ok: false };
-    }
-  });
 }
 
 function createMainWindow() {
@@ -392,14 +363,6 @@ function createMainWindow() {
       if (url.startsWith('https://') || url.startsWith('http://')) {
         shell.openExternal(url).catch(() => {});
       }
-    }
-  });
-
-  win.webContents.on('did-fail-load', (_event, errorCode, _errorDesc, validatedURL, isMainFrame) => {
-    if (!isMainFrame && errorCode !== -3 && validatedURL && /^https?:\/\//i.test(validatedURL)) {
-      try {
-        win.webContents.send('mu:embed-load-failed', validatedURL);
-      } catch (_err) {}
     }
   });
 
