@@ -13,6 +13,7 @@ const path = require('node:path');
 const { WebSocket } = require('ws');
 
 const proto = require('./lib/mu-protocol.cjs');
+const accessFixture = require('./lib/access-fixture.cjs');
 const { FrameSplitter } = require('../lib/framing.cjs');
 
 const GATEWAY = path.resolve(__dirname, '..', 'server.cjs');
@@ -74,12 +75,12 @@ async function login(port, account, password, headers = {}) {
 
 // A WebSocket game client speaking the real MU client framing.
 class Client {
-    constructor(port, cookie, { origin } = {}) {
+    constructor(port, cookie, { origin, headers: extraHeaders = {} } = {}) {
         this.splitter = new FrameSplitter(0xFFFF); // server frames can exceed 2047 bytes
         this.frames = [];
         this.waiters = [];
         this.serial = 0;
-        const headers = cookie ? { Cookie: cookie } : {};
+        const headers = { ...(cookie ? { Cookie: cookie } : {}), ...extraHeaders };
         this.ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers, origin: origin || `http://127.0.0.1:${port}` });
         this.opened = new Promise((resolve, reject) => {
             this.ws.once('open', resolve);
@@ -675,4 +676,178 @@ test('SIGTERM in the middle of a trade keeps the traded item', async (t) => {
     assert.match(gw.output, /2 session\(s\) closed and saved; fallback SaveAll: 0 character\(s\)/);
     assert.equal((await alice.closed).code, 1001);
     assert.deepEqual(savedItemSlots(path.join(env.MU_SAVE_DIR, 'char_AliceGM.dat')).filter((s) => s >= 12), [12], 'the item is back in the inventory on disk');
+});
+
+test('Cloudflare Access mode: the Access login is the only login', async (t) => {
+    const { TEAM_DOMAIN, AUD, makeKey, signToken, startJwks } = accessFixture;
+    const key = makeKey('e2e-kid');
+    const forged = makeKey('e2e-kid');
+    const jwks = await startJwks([key]);
+    t.after(() => jwks.close());
+    const { tmp, env } = tempEnv('mu-gw-access-', { MU_ACCESS_TEAM_DOMAIN: TEAM_DOMAIN, MU_ACCESS_AUD: AUD, MU_ACCESS_CERTS_URL: jwks.url });
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+    // An existing account with game data, linked to its owner by the admin CLI.
+    fs.mkdirSync(env.MU_SAVE_DIR, { recursive: true });
+    fs.writeFileSync(path.join(env.MU_SAVE_DIR, 'account_owner.dat'), Buffer.alloc(16));
+    const cli = (...args) => new Promise((resolve) => {
+        const p = spawn(process.execPath, [GATEWAY, ...args], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+        let out = '';
+        p.stdout.on('data', (d) => { out += d; });
+        p.stderr.on('data', (d) => { out += d; });
+        p.on('exit', (code) => resolve({ code, out }));
+    });
+    let r = await cli('--link-identity', 'Owner@Example.com', 'Owner');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /Linked owner@example\.com to account owner \(existing game data\)/);
+    r = await cli('--link-identity', 'other@example.com', 'owner');
+    assert.notEqual(r.code, 0);
+    assert.match(r.out, /already linked to another email/);
+    assert.notEqual((await cli('--link-identity', 'x@example.com')).code, 0, 'account missing');
+    assert.notEqual((await cli('--link-identity', 'x@example.com', '../evil')).code, 0, 'bad name');
+
+    const gw = startGateway(env);
+    t.after(async () => { if (gw.proc.exitCode === null) await gw.stop('SIGKILL'); });
+    await gw.ready;
+    const port = gw.port;
+    assert.match(gw.output, /Cloudflare Access mode: 1 signing key\(s\)/);
+    assert.match(gw.output, /login: Cloudflare Access \(test-team\.cloudflareaccess\.com\)/);
+    const origin = `http://127.0.0.1:${port}`;
+    const jwt = (email) => ({ 'Cf-Access-Jwt-Assertion': signToken(key, { email }) });
+    const newbie = jwt('newbie@example.com');
+
+    await t.test('no or invalid token: refused; healthz is open', async () => {
+        const h = await request(port, 'GET', '/healthz');
+        assert.equal(h.status, 200);
+        assert.deepEqual(JSON.parse(h.body), { ok: true });
+        for (const p of ['/', '/index.html', '/app.js', '/muserver.wasm', `/shell_login.data?t=${CACHE_VERSION}`, '/account.html', '/login.html', '/api/session']) {
+            const none = await request(port, 'GET', p);
+            assert.equal(none.status, 401, `${p} without a token -> ${none.status}`);
+            assert.ok(none.body.length < 200, `${p} sent no file`);
+            const bad = await request(port, 'GET', p, { headers: { 'Cf-Access-Jwt-Assertion': signToken(forged) } });
+            assert.equal(bad.status, 403, `${p} with a forged token -> ${bad.status}`);
+        }
+        const expired = await request(port, 'GET', '/', { headers: { 'Cf-Access-Jwt-Assertion': signToken(key, { exp: Math.floor(Date.now() / 1000) - 600 }) } });
+        assert.equal(expired.status, 403);
+        const otherApp = await request(port, 'GET', '/', { headers: { 'Cf-Access-Jwt-Assertion': signToken(key, { aud: ['cd'.repeat(32)] }) } });
+        assert.equal(otherApp.status, 403);
+        assert.match(gw.output, /\[access\] refused GET/);
+    });
+
+    await t.test('no password login, registration or gateway session', async () => {
+        const l = await request(port, 'POST', '/api/login', {
+            headers: { ...newbie, 'Content-Type': 'application/json', Origin: origin },
+            body: JSON.stringify({ account: 'newbie', password: 'whatever-1' }),
+        });
+        assert.equal(l.status, 404);
+        assert.equal(l.headers['set-cookie'], undefined);
+        assert.equal((await request(port, 'GET', '/login.js', { headers: newbie })).status, 404);
+        const page = await request(port, 'GET', '/login.html', { headers: newbie });
+        assert.equal(page.status, 302);
+        assert.equal(page.headers.location, '/');
+        assert.ok(!fs.existsSync(path.join(env.MU_SAVE_DIR, 'auth', 'newbie.json')));
+    });
+
+    await t.test('first visit: choose an account name, then the game page', async () => {
+        const root = await request(port, 'GET', '/', { headers: newbie });
+        assert.equal(root.status, 302);
+        assert.equal(root.headers.location, '/account.html');
+        assert.equal((await request(port, 'GET', '/%69ndex.html', { headers: newbie })).headers.location, '/account.html');
+        const page = await request(port, 'GET', '/account.html', { headers: newbie });
+        assert.equal(page.status, 200);
+        assert.match(page.headers['cache-control'], /no-store/);
+        assert.match(page.headers['content-security-policy'], /default-src 'self'/);
+        assert.ok(page.body.toString().includes('/account.js'));
+        assert.equal((await request(port, 'GET', '/account.js', { headers: newbie })).status, 200);
+        const s = await request(port, 'GET', '/api/session', { headers: newbie });
+        assert.equal(s.status, 401);
+        assert.equal(JSON.parse(s.body).email, 'newbie@example.com');
+        // Static files need only the token.
+        assert.equal((await request(port, 'HEAD', '/muserver.wasm', { headers: newbie })).status, 200);
+        // Without an account the WebSocket is refused.
+        await assert.rejects(new Client(port, null, { headers: newbie }).opened, { status: 403 });
+
+        const choose = (account, headers = newbie, extra = {}) => request(port, 'POST', '/api/account', {
+            headers: { ...headers, 'Content-Type': 'application/json', Origin: origin, ...extra },
+            body: JSON.stringify({ account }),
+        });
+        assert.equal((await choose('newbie', newbie, { Origin: 'https://evil.example' })).status, 403, 'cross-origin refused');
+        assert.equal((await choose('../evil')).status, 400);
+        assert.equal((await choose('abcdefghijk')).status, 400);
+        let c = await choose('Owner');
+        assert.equal(c.status, 409, 'an existing account cannot be claimed');
+        assert.equal(JSON.parse(c.body).code, 'taken');
+        c = await choose('Newbie');
+        assert.equal(c.status, 200, c.body.toString());
+        assert.deepEqual(JSON.parse(c.body), { ok: true, account: 'newbie' });
+        assert.match(gw.output, /new account newbie linked/);
+        assert.doesNotMatch(gw.output, /newbie@example\.com/, 'the email is not logged');
+        c = await choose('another');
+        assert.equal(c.status, 409);
+        assert.equal(JSON.parse(c.body).code, 'linked');
+        assert.equal((await choose('newbie', jwt('third@example.com'))).status, 409, 'taken by the first email');
+
+        const idx = await request(port, 'GET', '/', { headers: newbie });
+        assert.equal(idx.status, 200);
+        assert.match(idx.headers['cache-control'], /no-store/);
+        assert.ok(idx.body.toString().includes('window.MU_GATEWAY={"ws":"/ws","difficulty":0,"account":"newbie"}'));
+        const again = await request(port, 'GET', '/account.html', { headers: newbie });
+        assert.equal(again.status, 302);
+        assert.equal(again.headers.location, '/');
+        const s2 = await request(port, 'GET', '/api/session', { headers: newbie });
+        assert.equal(s2.status, 200);
+        assert.deepEqual(JSON.parse(s2.body), { account: 'newbie', email: 'newbie@example.com' });
+
+        // The CF_Authorization cookie works too (any case of the email maps the same).
+        const viaCookie = await request(port, 'GET', '/', { headers: { Cookie: `CF_Authorization=${signToken(key, { email: 'OWNER@example.com' })}` } });
+        assert.equal(viaCookie.status, 200);
+        assert.ok(viaCookie.body.toString().includes('"account":"owner"'), 'the linked existing account');
+    });
+
+    await t.test('WebSocket: token required, one session per account, logout', async () => {
+        await assert.rejects(new Client(port, null).opened, { status: 401 });
+        await assert.rejects(new Client(port, null, { headers: { 'Cf-Access-Jwt-Assertion': signToken(forged, { email: 'newbie@example.com' }) } }).opened, { status: 403 });
+        await assert.rejects(new Client(port, null, { headers: newbie, origin: 'https://evil.example' }).opened, { status: 403 });
+
+        const first = new Client(port, null, { headers: newbie });
+        assert.equal(await enterGame(first), 1);
+        assert.equal((await characterList(first)).count, 0);
+        const second = new Client(port, `CF_Authorization=${signToken(key, { email: 'newbie@example.com' })}`);
+        assert.equal((await first.closed).code, 4001, 'the newer socket replaces the older one');
+        assert.equal(await enterGame(second), 1);
+        await characterList(second);
+        assert.equal((await second.request(0xF3, 0x01, second.c1(proto.characterCreate('NewbieDK', DB_CLASS_DK)))).payload[4], 1);
+        assert.ok(fs.existsSync(path.join(env.MU_SAVE_DIR, 'account_newbie.dat')), 'saved under the chosen account');
+
+        const get = await request(port, 'GET', '/api/logout', { headers: newbie });
+        assert.equal(get.status, 303);
+        assert.equal(get.headers.location, '/cdn-cgi/access/logout');
+        await new Promise((r) => setTimeout(r, 100));
+        assert.equal(second.ws.readyState, WebSocket.OPEN, 'a GET does not end the game session');
+        const post = await request(port, 'POST', '/api/logout', { headers: { ...newbie, Origin: origin } });
+        assert.equal(post.status, 303);
+        assert.equal(post.headers.location, '/cdn-cgi/access/logout');
+        assert.equal((await second.closed).code, 4000);
+    });
+
+    assert.equal((await gw.stop('SIGTERM')).code, 0, gw.output.slice(-2000));
+});
+
+test('Cloudflare Access settings are checked at startup', async (t) => {
+    const { tmp, env } = tempEnv('mu-gw-badaccess-');
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const cases = [
+        [{ MU_ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com' }, /needs both MU_ACCESS_TEAM_DOMAIN and MU_ACCESS_AUD/],
+        [{ MU_ACCESS_AUD: accessFixture.AUD }, /needs both/],
+        [{ MU_ACCESS_TEAM_DOMAIN: 'http://team.cloudflareaccess.com', MU_ACCESS_AUD: accessFixture.AUD }, /MU_ACCESS_TEAM_DOMAIN must be an https:\/\/ host/],
+        [{ MU_ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com', MU_ACCESS_AUD: 'nope' }, /MU_ACCESS_AUD must be/],
+    ];
+    await Promise.all(cases.map(async ([extra, re]) => {
+        const gw = startGateway({ ...env, ...extra });
+        gw.ready.catch(() => {});
+        const exit = await gw.exited;
+        assert.equal(exit.code, 1, gw.output);
+        assert.match(gw.output, re);
+        assert.doesNotMatch(gw.output, /listening on|\n\s+at /, 'no stack trace');
+    }));
 });

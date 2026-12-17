@@ -40,6 +40,9 @@ services:
       MU_TRUST_PROXY: ${MU_TRUST_PROXY:-true}
       # Empty: the 220 MB game asset comes from the gateway. Set in .env (.env.example).
       MU_ASSET_BASE_URL: ${MU_ASSET_BASE_URL:-}
+      # Both set: Cloudflare Access is the only login (docs/DOCKER.md). Empty: password login.
+      MU_ACCESS_TEAM_DOMAIN: ${MU_ACCESS_TEAM_DOMAIN:-}
+      MU_ACCESS_AUD: ${MU_ACCESS_AUD:-}
     # The gateway writes only to /data; everything else is read only.
     read_only: true
     tmpfs:

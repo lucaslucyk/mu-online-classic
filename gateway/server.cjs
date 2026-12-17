@@ -9,10 +9,12 @@ const http = require('node:http');
 const path = require('node:path');
 const { WebSocketServer, WebSocket } = require('ws');
 
+const { AccessError, AccessVerifier, accessConfigFromEnv, normalizeEmail } = require('./lib/access.cjs');
 const { parseAssetBaseUrl, assetUrl, assetId, isSidecar } = require('./lib/asset.cjs');
 const auth = require('./lib/auth.cjs');
 const { FrameSplitter, MAX_CLIENT_FRAME } = require('./lib/framing.cjs');
 const { Game } = require('./lib/game.cjs');
+const { IdentityStore } = require('./lib/identity.cjs');
 const { pruneLogs } = require('./lib/logs.cjs');
 const { resolvePath, statInside, sendFile } = require('./lib/static.cjs');
 
@@ -57,6 +59,9 @@ function loadConfig() {
         // Empty: the page loads web/shell_login.data from this server. Set: from
         // <url>/assets/<sha256>/shell_login.data (lib/asset.cjs), the gateway copy as fallback.
         assetBaseUrl: parseAssetBaseUrl(process.env.MU_ASSET_BASE_URL),
+        // Cloudflare Access mode (lib/access.cjs) when MU_ACCESS_TEAM_DOMAIN and
+        // MU_ACCESS_AUD are set: the Access login is the only login. null: password mode.
+        access: accessConfigFromEnv(process.env),
     };
 }
 
@@ -262,6 +267,24 @@ async function setPasswordCli(name) {
         'Sessions already open for it stay valid until the gateway restarts.');
 }
 
+// `node server.cjs --link-identity <email> <account>` (Access mode): links a
+// Cloudflare Access email to a game account, existing accounts included. The
+// first-visit page only accepts unused names, so this is how an existing
+// account (with its characters) gets its owner's email.
+async function linkIdentityCli(email, name) {
+    const cfg = loadConfig();
+    ensureWritableDir('MU_SAVE_DIR', cfg.saveDir);
+    if (typeof email !== 'string' || typeof name !== 'string') throw new Error('usage: --link-identity <email> <account>');
+    const identities = new IdentityStore(cfg.saveDir);
+    identities.init();
+    const { account, previous } = await identities.link(email, name);
+    const hasData = fs.readdirSync(cfg.saveDir).some((f) => f.toLowerCase() === `account_${account}.dat`);
+    console.log(`Linked ${normalizeEmail(email)} to account ${account}` +
+        (previous ? ` (it was linked to ${previous})` : '') +
+        (hasData ? ' (existing game data).' : ' (no game data yet).') +
+        (cfg.access ? '' : ' MU_ACCESS_TEAM_DOMAIN/MU_ACCESS_AUD are not set here: links are only used in Cloudflare Access mode.'));
+}
+
 async function main() {
     const cfg = loadConfig();
     ensureWritableDir('MU_SAVE_DIR', cfg.saveDir);
@@ -319,6 +342,13 @@ async function main() {
     // Each new socket ends the account's previous session (a save): bound reconnect storms.
     const connectByAccount = new auth.RateLimiter({ limit: 20, windowMs: 60 * 1000 });
 
+    // Cloudflare Access mode: every request but /healthz must carry a valid
+    // Access token; its email maps to the game account (lib/identity.cjs).
+    const access = cfg.access;
+    const verifier = access ? new AccessVerifier({ ...access, log }) : null;
+    const identities = access ? new IdentityStore(cfg.saveDir) : null;
+    if (identities) identities.init();
+
     let shuttingDown = false;
     let fatalStarted = false;
     let server = null;
@@ -359,15 +389,14 @@ async function main() {
         return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${isHttps(req) ? '; Secure' : ''}`;
     }
 
-    async function serveIndex(req, res) {
-        const session = sessionOf(req);
-        if (!session) {
-            res.writeHead(302, { Location: '/login.html', 'Cache-Control': 'no-store' });
-            res.end();
-            return;
-        }
+    function redirect(res, location, status = 302) {
+        res.writeHead(status, { Location: location, 'Cache-Control': 'no-store' });
+        res.end();
+    }
+
+    async function serveIndex(req, res, account) {
         const html = await fs.promises.readFile(path.join(WEB_DIR, 'index.html'), 'utf8');
-        const config = JSON.stringify({ ws: '/ws', difficulty: cfg.difficulty, account: session.account, ...packConfig }).replace(/</g, '\\u003c');
+        const config = JSON.stringify({ ws: '/ws', difficulty: cfg.difficulty, account, ...packConfig }).replace(/</g, '\\u003c');
         // Gateway mode: app.js reads window.MU_GATEWAY; the solo save buttons do not apply.
         const inject = `<script>window.MU_GATEWAY=${config};</script>` +
             '<style>#muBtnSave,#muBtnImport,#muBtnExport{display:none!important}</style>';
@@ -387,6 +416,8 @@ async function main() {
     async function servePublic(req, res, name) {
         const file = path.join(PUBLIC_DIR, name);
         const st = await fs.promises.stat(file);
+        res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
+        res.setHeader('Referrer-Policy', 'same-origin');
         sendFile(req, res, file, st, 'no-store');
     }
 
@@ -496,6 +527,88 @@ async function main() {
         sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, '', 0) });
     }
 
+    // ── Cloudflare Access mode ───────────────────────────────────────────
+
+    // Failed token checks are logged at most once per 10 s (no emails: a
+    // failed check has none to trust).
+    let accessLogAt = 0;
+    let accessLogSkipped = 0;
+    function noteAccessFailure(req, err) {
+        const now = Date.now();
+        if (now - accessLogAt < 10000) {
+            accessLogSkipped++;
+            return;
+        }
+        log(`[access] refused ${req.method} ${String(req.url).slice(0, 80)} from ${clientIp(cfg, req)}: ${err.message}` +
+            (accessLogSkipped ? ` (${accessLogSkipped} more refused since the last line)` : ''));
+        accessLogAt = now;
+        accessLogSkipped = 0;
+    }
+
+    // The request's verified identity: { email, account } (account null until
+    // the player chose one). Rejects with an AccessError (401/403/503).
+    async function accessIdentity(req) {
+        const { email } = await verifier.verifyRequest(req);
+        return { email, account: await identities.accountFor(email) };
+    }
+
+    async function handleChooseAccount(req, res, id) {
+        if (req.headers.origin !== undefined && !originMatchesHost(cfg, req)) return sendJson(res, 403, { error: 'Bad origin' });
+        if (id.account) return sendJson(res, 409, { error: 'You already have a game account', code: 'linked', account: id.account });
+        const body = await readJsonBody(req);
+        const account = auth.canonicalAccount(body.account);
+        if (!account) return sendJson(res, 400, { error: 'Account must be 1-10 characters: letters, digits or _', code: 'invalid' });
+        const r = await identities.claim(id.email, account);
+        if (r.ok) {
+            log(`[access] new account ${account} linked to an Access identity from ${clientIp(cfg, req)}`);
+            return sendJson(res, 200, { ok: true, account });
+        }
+        if (r.code === 'taken') return sendJson(res, 409, { error: 'That account name is taken, choose another one', code: 'taken' });
+        return sendJson(res, 409, { error: 'You already have a game account', code: 'linked' });
+    }
+
+    async function handleAccessRequest(req, res, url) {
+        let id;
+        try {
+            id = await accessIdentity(req);
+        } catch (err) {
+            if (!(err instanceof AccessError)) throw err;
+            noteAccessFailure(req, err);
+            const error = err.status === 401 ? 'Cloudflare Access login required' :
+                err.status === 503 ? 'Login service unavailable, try again in a moment' : 'Invalid Cloudflare Access token';
+            return sendJson(res, err.status, { error }, err.status === 503 ? { 'Retry-After': '30' } : {});
+        }
+        const p = url.pathname;
+        const method = req.method;
+        if (p === '/api/session' && method === 'GET') {
+            // 401 without an account: app.js then goes to /login.html, which leads to the account choice.
+            return id.account ? sendJson(res, 200, { account: id.account, email: id.email }) :
+                sendJson(res, 401, { error: 'No game account chosen yet', email: id.email });
+        }
+        if (p === '/api/account' && method === 'POST') return handleChooseAccount(req, res, id);
+        if (p === '/api/logout' && (method === 'GET' || method === 'POST')) {
+            // Access ends its own session at /cdn-cgi/access/logout (answered by Cloudflare).
+            // A same-origin POST also ends the account's game session now.
+            if (method === 'POST') {
+                if (req.headers.origin !== undefined && !originMatchesHost(cfg, req)) return sendJson(res, 403, { error: 'Bad origin' });
+                const c = id.account && byAccount.get(id.account);
+                if (c) kick(c, CLOSE.LOGGED_OUT);
+            }
+            return redirect(res, '/cdn-cgi/access/logout', 303);
+        }
+        // No password login, registration or gateway session in this mode.
+        if (p.startsWith('/api/') || p === '/ws' || p === '/login.js') return sendJson(res, 404, { error: 'Not found' });
+        if (method !== 'GET' && method !== 'HEAD') return sendText(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
+        if (p === '/login.html') return redirect(res, '/');
+        if (p === '/account.html' || p === '/account.js') {
+            if (id.account && p === '/account.html') return redirect(res, '/');
+            return servePublic(req, res, p.slice(1));
+        }
+        const indexPage = () => (id.account ? serveIndex(req, res, id.account) : redirect(res, '/account.html'));
+        // A valid Access token is the login: every file, the large assets included.
+        return serveStatic(req, res, url, indexPage, true);
+    }
+
     async function handleRequest(req, res) {
         const url = new URL(req.url, 'http://gateway.invalid');
         const p = url.pathname;
@@ -506,6 +619,7 @@ async function main() {
             const ok = !shuttingDown && game.healthy();
             return sendJson(res, ok ? 200 : 503, { ok });
         }
+        if (access) return handleAccessRequest(req, res, url);
         if (p === '/api/login' && method === 'POST') return handleLogin(req, res);
         if (p === '/api/logout' && method === 'POST') return handleLogout(req, res);
         if (p === '/api/session' && method === 'GET') {
@@ -515,23 +629,27 @@ async function main() {
         if (p.startsWith('/api/') || p === '/ws') return sendJson(res, 404, { error: 'Not found' });
         if (method !== 'GET' && method !== 'HEAD') return sendText(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
 
-        if (p === '/' || p === '/index.html') return serveIndex(req, res);
-        if (p === '/login.html' || p === '/login.js') {
-            res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
-            res.setHeader('Referrer-Policy', 'same-origin');
-            return servePublic(req, res, p.slice(1));
-        }
+        if (p === '/login.html' || p === '/login.js') return servePublic(req, res, p.slice(1));
+        const session = sessionOf(req);
+        const indexPage = () => (session ? serveIndex(req, res, session.account) : redirect(res, '/login.html'));
+        // The large game assets only go to logged-in players (the service worker
+        // and the game page fetch them same-origin, with the session cookie).
+        return serveStatic(req, res, url, indexPage, !!session);
+    }
 
+    // web/ files. indexPage() answers every spelling of /index.html; the large
+    // assets (.data/.wasm) are only sent when largeAllowed.
+    async function serveStatic(req, res, url, indexPage, largeAllowed) {
+        const p = url.pathname;
+        if (p === '/' || p === '/index.html') return indexPage();
         const file = resolvePath(WEB_DIR, p);
         const found = file && (await statInside(WEB_DIR, file));
         if (!found) return sendText(res, 404, '404 Not Found');
         // web/shell_login.data.sha256 (Docker image) is for the gateway only.
         if (isSidecar(found.file)) return sendText(res, 404, '404 Not Found');
         // Other spellings of /index.html (/index.html/, /%69ndex.html): same rules, never raw.
-        if (found.file === indexFile) return serveIndex(req, res);
-        // The large game assets only go to logged-in players (the service worker
-        // and the game page fetch them same-origin, with the session cookie).
-        if (LARGE_ASSET_RE.test(found.file) && !sessionOf(req)) return sendText(res, 401, 'Login required');
+        if (found.file === indexFile) return indexPage();
+        if (LARGE_ASSET_RE.test(found.file) && !largeAllowed) return sendText(res, 401, 'Login required');
         // URLs carrying the current version (?v= / ?t=, bumped on every deploy) may
         // be cached by browsers and Cloudflare; anything else revalidates with ETag,
         // so a random query string cannot get a long-lived copy.
@@ -594,14 +712,34 @@ async function main() {
         if (pathname !== '/ws') return rejectUpgrade(socket, 404, 'Not Found');
         if (shuttingDown) return rejectUpgrade(socket, 503, 'Service Unavailable');
         if (!originMatchesHost(cfg, req)) return rejectUpgrade(socket, 403, 'Forbidden');
+        if (access) {
+            accessIdentity(req).then((id) => {
+                if (!id.account) return rejectUpgrade(socket, 403, 'Forbidden'); // no game account chosen yet
+                admitUpgrade(req, socket, head, { account: id.account, token: null });
+            }, (err) => {
+                if (!(err instanceof AccessError)) {
+                    log('[ws] upgrade error', err && err.stack ? err.stack : err);
+                    return rejectUpgrade(socket, 500, 'Internal Server Error');
+                }
+                noteAccessFailure(req, err);
+                rejectUpgrade(socket, err.status, http.STATUS_CODES[err.status]);
+            });
+            return;
+        }
         const session = sessionOf(req);
         if (!session) return rejectUpgrade(socket, 401, 'Unauthorized');
+        admitUpgrade(req, socket, head, session);
+    });
+
+    function admitUpgrade(req, socket, head, session) {
+        if (socket.destroyed) return;
+        if (shuttingDown) return rejectUpgrade(socket, 503, 'Service Unavailable');
         if (connectByAccount.retryAfter(session.account)) return rejectUpgrade(socket, 429, 'Too Many Requests');
         connectByAccount.hit(session.account);
         const replacing = byAccount.has(session.account) ? 1 : 0;
         if (liveCount() - replacing >= cfg.maxPlayers) return rejectUpgrade(socket, 503, 'Server Full');
         wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, req, session));
-    });
+    }
 
     function onConnection(ws, req, session) {
         const conn = {
@@ -743,6 +881,14 @@ async function main() {
     process.on('SIGINT', () => shutdown('SIGINT'));
     process.on('SIGTERM', () => shutdown('SIGTERM'));
 
+    if (verifier) {
+        // Fetched before listening; on failure every request gets 503 until a
+        // later fetch (at most every 30 s, triggered by requests) works.
+        await verifier.refresh().then(
+            (n) => log(`[access] Cloudflare Access mode: ${n} signing key(s) from ${verifier.certsUrl}`),
+            (err) => log(`[access] WARNING: cannot fetch the signing keys (${err.message}); requests get 503 until it works`));
+    }
+
     const pack = await packPending;
     if (pack) {
         packConfig = { assetUrl: assetUrl(cfg.assetBaseUrl, pack.sha256), assetSize: pack.size };
@@ -754,12 +900,18 @@ async function main() {
         server.listen(cfg.port, cfg.host, resolve);
     });
     const addr = server.address();
-    log(`[gateway] listening on http://${cfg.host}:${addr.port}/ (difficulty ${cfg.difficulty}, saves ${cfg.saveDir}, register ${cfg.allowRegister ? 'on' : 'off'})`);
+    const authMode = access ? `login: Cloudflare Access (${access.teamDomain})` : `login: password, register ${cfg.allowRegister ? 'on' : 'off'}`;
+    log(`[gateway] listening on http://${cfg.host}:${addr.port}/ (difficulty ${cfg.difficulty}, saves ${cfg.saveDir}, ${authMode})`);
 }
 
 if (process.argv[2] === '--set-password') {
     setPasswordCli(process.argv[3]).then(() => process.exit(0), (err) => {
         console.error(`--set-password: ${err.message}`);
+        process.exit(1);
+    });
+} else if (process.argv[2] === '--link-identity') {
+    linkIdentityCli(process.argv[3], process.argv[4]).then(() => process.exit(0), (err) => {
+        console.error(`--link-identity: ${err.message}`);
         process.exit(1);
     });
 } else {

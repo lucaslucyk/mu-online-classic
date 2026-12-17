@@ -151,6 +151,40 @@ gateway does not run the GHCR image yet.
 
 ## 3. Accounts and game masters
 
+### Cloudflare Access mode (this deployment)
+
+With `MU_ACCESS_TEAM_DOMAIN` and `MU_ACCESS_AUD` set in `.env` (`.env.example`
+has the values for `mu.lucaslucyk.app`), the Cloudflare Access login is the
+only login: no game password, no registration, no gateway session. Section 4,
+step 5 sets up the Access application. Details:
+[MULTIPLAYER.md](MULTIPLAYER.md#cloudflare-access-mode).
+
+- **Adding a player:** add their email to the Access application's policy (Zero
+  Trust > Access > Applications > the application > Policies). Nothing to do on
+  the Pi.
+- **First visit:** after the Access PIN/login, a player without a game account
+  gets a page to choose an account name. Only unused names are accepted;
+  existing accounts cannot be taken from that page.
+- **Existing accounts** (characters made in password mode, for example) are
+  linked to their owner's email by the admin; it takes effect at once:
+
+  ```sh
+  docker compose exec gateway node gateway/server.cjs --link-identity owner@example.com owner
+  ```
+
+  It refuses an account already linked to another email. The links are files
+  in `data/saves/identities/` (back them up with the rest of `data/saves`).
+- **Logout:** `https://<hostname>/api/logout` (redirects to Cloudflare's
+  `/cdn-cgi/access/logout`).
+- Every request needs the Access token, so the hostname must be behind the
+  Access application; anything that reaches the port directly gets HTTP 401.
+  Only `/healthz` is open (the container health check).
+- `MU_ALLOW_REGISTER` and `--set-password` below only apply to password mode
+  (both `MU_ACCESS_*` empty), which stays available for local tests or a setup
+  without Access.
+
+### Password mode
+
 - With `MU_ALLOW_REGISTER=true` (the default) the first login of a new name
   registers it. Once everybody has an account, set `MU_ALLOW_REGISTER=false` in
   `.env` and run `docker compose up -d --no-build`.
@@ -191,9 +225,17 @@ gateway does not run the GHCR image yet.
    in `.env`. With an empty `TUNNEL_TOKEN`, cloudflared exits at once and restarts
    in a loop (`docker compose --profile tunnel ps` shows "Restarting"): set the
    token, or start without the profile.
-5. Recommended: Zero Trust > Access > Applications > **Add an application** >
-   Self-hosted, for the same hostname, with a policy that allows only your
-   players (for example their email addresses). The gateway login still applies.
+5. Zero Trust > Access > Applications > **Add an application** > Self-hosted,
+   for the same hostname, with a policy that allows only your players (their
+   email addresses). Copy its **Application Audience (AUD) Tag** (Additional
+   settings) and your team domain (Zero Trust > Settings) into `.env` as
+   `MU_ACCESS_AUD` and `MU_ACCESS_TEAM_DOMAIN`, then
+   `docker compose up -d --no-build`: Access becomes the only login
+   ([section 3](#cloudflare-access-mode-this-deployment)). `docker compose logs
+   gateway | grep access` shows `Cloudflare Access mode: <n> signing key(s)`
+   (Cloudflare publishes more than one and rotates them).
+   Without those two values the gateway's own password login applies on top of
+   Access.
 6. Cache Rule (domain > Caching > Cache Rules): hostname equals your hostname
    **and** URI path ends with `.data` **or** `.wasm` > Eligible for cache, Edge
    TTL "Use cache-control header if present". With `MU_ASSET_BASE_URL` set
@@ -614,7 +656,7 @@ commands).
    which downloads the 220 MB asset layer again whenever the base image is
    bumped ([Image layout](#image-layout-and-the-220-mb-layer)).
 2. `cp .env.example .env && mkdir -p data && sudo chown -R 1000:1000 data`
-3. `docker compose config`: port `127.0.0.1:8080:8080`, the 5 `MU_*` variables,
+3. `docker compose config`: port `127.0.0.1:8080:8080`, the 8 `MU_*` variables,
    image `ghcr.io/lucaslucyk/mu-online-classic:dev` (or the pinned `sha-...`
    once auto-deploy ran), build target `runtime` (no `build:` once pinned), no
    `cloudflared` service and no error about `TUNNEL_TOKEN`.
@@ -638,9 +680,12 @@ commands).
 12. `docker compose exec gateway sh -c 'touch /app/x; touch /tmp/x && echo tmp-ok; ls -la /data'`:
     the `/app` touch fails (read-only file system), `tmp-ok` prints, and
     `/data/saves` and `/data/logs` are owned by `node`.
-13. `docker compose exec gateway node gateway/server.cjs --set-password checkuser`
-    (asks twice), then `ls -la data/saves/auth/checkuser.json`: owned by uid 1000.
-    Remove the throwaway account afterwards: `rm data/saves/auth/checkuser.json`.
+13. `docker compose exec gateway node gateway/server.cjs --link-identity check@example.com checkuser`,
+    then `ls -la data/saves/identities/`: two files, owned by uid 1000. Remove
+    the throwaway link afterwards:
+    `rm data/saves/identities/account-checkuser.json data/saves/identities/email-$(printf %s check@example.com | sha256sum | cut -d' ' -f1).json`.
+    In password mode use
+    `--set-password checkuser` and `data/saves/auth/checkuser.json` instead.
 14. Unwritable data directory, with a fresh root-owned directory (your `data/`
     is not touched):
 
@@ -672,6 +717,9 @@ commands).
     - In a browser on the public hostname, log in and enter the game (WebSocket
       through the tunnel). `docker compose logs gateway | grep "connected from"`
       shows your real public IP, not 172.x.
+    - Access mode: only the Access login appears (no game password page); a
+      new email gets the account-choice page once. `curl -si http://127.0.0.1:8080/`
+      on the Pi answers 401 (no Access token).
 19. `docker compose --profile tunnel logs cloudflared | grep -iE "error|permission|read-only"`
     shows no permission errors (cloudflared runs with `cap_drop: ALL`).
 20. Auto-deploy (section 9), with `COMPOSE_PROFILES=tunnel` in `.env` if you use

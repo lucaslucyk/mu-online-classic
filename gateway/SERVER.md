@@ -50,6 +50,27 @@ Character names are unique across accounts, ignoring case.
 - `SoloServer_SaveAll` cancels open trades first (items go back to their
   owners), like a normal disconnect.
 
+## Gateway login files (not read by the module)
+
+The gateway keeps its own files in the same save directory; the GameServer never
+opens them. Back them up with the saves.
+
+| Path | Mode | Content |
+|---|---|---|
+| `auth/<account>.json` | password mode | scrypt hash of the account's password (`--set-password`, `MU_ALLOW_REGISTER`) |
+| `identities/email-<sha256>.json` | Cloudflare Access mode | `{email, account, created}`: the Access email (ASCII letters lowercased; the file name is its sha256) and its game account |
+| `identities/account-<account>.json` | Cloudflare Access mode | the account's claim, so one account has at most one email |
+
+Cloudflare Access mode is on when `MU_ACCESS_TEAM_DOMAIN` and `MU_ACCESS_AUD`
+are set: every request needs a valid Access token, a player picks an unused
+account name on the first visit, and the admin links existing accounts with
+`node gateway/server.cjs --link-identity <email> <account>`. `MU_ALLOW_REGISTER`
+and `--set-password` only apply to password mode. Details, logout and adding
+players: [docs/MULTIPLAYER.md](../docs/MULTIPLAYER.md#cloudflare-access-mode).
+`MU_ACCESS_CERTS_URL` (tests only) replaces the signing-key URL
+`https://<team domain>/cdn-cgi/access/certs`; plain `http://` is accepted only
+on loopback.
+
 ## GameMaster.txt
 
 `<saveDir>/GameMaster.txt` is read once at startup. When it is missing nobody is

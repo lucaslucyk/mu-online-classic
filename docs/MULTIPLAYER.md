@@ -14,14 +14,15 @@ gateway itself and the setup without Docker (systemd).
 
 ```
 browser (web/index.html + app.js + shell_login.wasm)
-   │  HTTPS: static files, /login.html, /api/login
+   │  HTTPS: static files, /account.html or /login.html, /api/*
    │  WSS /ws: raw MU protocol bytes (C1/C2/C3/C4 frames), binary messages
    ▼
 Cloudflare (Access, cache) ── Cloudflare Tunnel ── cloudflared on the Pi
    ▼
 gateway/server.cjs (one Node process, dependency: ws)
    ├─ HTTP: serves web/, injects window.MU_GATEWAY into index.html
-   ├─ accounts: scrypt hashes in MU_SAVE_DIR/auth/, in-memory sessions (cookie)
+   ├─ login: Cloudflare Access token (MU_SAVE_DIR/identities/: email -> account)
+   │    or, without Access: scrypt hashes in MU_SAVE_DIR/auth/, in-memory sessions
    ├─ WebSocket: one socket = one GameServer player index
    └─ gateway/dist/muserver-node.wasm (the GameServer, SOLO_MULTIPLAYER=1)
         ├─ /Data  -> MU_DATA_DIR  (read only)
@@ -35,9 +36,11 @@ gateway/server.cjs (one Node process, dependency: ws)
   the client wasm already calls. The client is not rebuilt. Without `MU_GATEWAY`,
   `app.js` behaves exactly as before.
 - **Login.** The browser client always sends account `solo`/`solo`. The real
-  identity comes from the gateway login (`/login.html`): the gateway binds the
-  session's account to the player index (`SoloServer_SetSessionAccount`) before
-  it forwards any frame, and the GameServer ignores the account in the packet.
+  identity comes from the gateway: the Cloudflare Access email mapped to a game
+  account ([Cloudflare Access mode](#cloudflare-access-mode)) or, without
+  Access, the gateway's own password login (`/login.html`). The gateway binds
+  that account to the player index (`SoloServer_SetSessionAccount`) before it
+  forwards any frame, and the GameServer ignores the account in the packet.
 - **One session per account.** A new socket for an account ends the previous one
   first (its character is saved synchronously). The old tab shows "This account
   is now playing in another window" and does not reconnect (the client's
@@ -88,7 +91,8 @@ npm start                          # http://localhost:8080/
 `web/shell_login.data` must be the real 220 MB file, not a Git LFS pointer
 (`git lfs pull` or `node web/fetch-assets.cjs`). Open the page, log in with any
 new account name and password (it is registered on first login), and pick any
-server in the list: every entry goes to the same world.
+server in the list: every entry goes to the same world. Locally the
+`MU_ACCESS_*` variables stay unset, so this is password mode.
 
 Tests (unit, client bridge, end to end with two players and a restart, plus the
 GameServer and solo regression tests):
@@ -107,7 +111,9 @@ cd gateway && npm test
 | `MU_SAVE_DIR` | `gateway/saves` | Saves and gateway accounts (gitignored default) |
 | `MU_LOG_DIR` | `gateway/logs` | GameServer logs |
 | `MU_DIFFICULTY` | `0` | 0 Easy, 1 Medium, 2 Hard, 3-5 FUN variants. Fixed for the process |
-| `MU_ALLOW_REGISTER` | `true` | The first login of an unknown account registers it |
+| `MU_ACCESS_TEAM_DOMAIN` | empty | Cloudflare Access team domain, for example `team.cloudflareaccess.com` (an `https://` host, nothing else). Together with `MU_ACCESS_AUD` it turns on [Cloudflare Access mode](#cloudflare-access-mode). Only one of the two set, or a bad value, stops the gateway at startup |
+| `MU_ACCESS_AUD` | empty | Application Audience (AUD) tag of the Access application (64 hex characters) |
+| `MU_ALLOW_REGISTER` | `true` | Password mode only: the first login of an unknown account registers it |
 | `MU_MAX_PLAYERS` | `20` | Simultaneous players; more sockets get HTTP 503 |
 | `MU_LOG_DAYS` | `14` | GameServer log files older than this many days are deleted (at startup and daily) |
 | `MU_TRUST_PROXY` | `false` | Use `CF-Connecting-IP`/`X-Forwarded-For` as the client IP (rate limits, logs) and accept `X-Forwarded-Host` in the origin check. Set it only when every request comes through cloudflared |
@@ -117,11 +123,71 @@ Gateway output (including filtered GameServer lines) goes to stdout/journald.
 `GET /healthz` answers 200 `{"ok":true}` while the GameServer module is alive and
 ticking, 503 otherwise (no login needed, nothing else disclosed).
 
+## Cloudflare Access mode
+
+With `MU_ACCESS_TEAM_DOMAIN` and `MU_ACCESS_AUD` set, Cloudflare Access is the
+only login; players no longer log in twice (Access, then a game password).
+
+- **Every request is checked.** Each HTTP request and the WebSocket upgrade must
+  carry a valid Access application token: the `Cf-Access-Jwt-Assertion` header
+  that Cloudflare adds (preferred) or the `CF_Authorization` cookie. The gateway
+  checks the RS256 signature against the keys at
+  `https://<team domain>/cdn-cgi/access/certs` (cached; fetched again for an
+  unknown key id, at most every 30 s, and hourly in the background), that `aud`
+  contains `MU_ACCESS_AUD`, that `iss` is `https://<team domain>`, `exp`/`nbf`
+  (60 s clock skew) and that there is an `email`. No token: 401; an invalid one:
+  403; no signing keys fetched within the last 24 hours: 503 (fail closed). A
+  request that bypasses Cloudflare (for example straight to the port) therefore
+  gets nothing. Static files, the 220 MB pack included, need the token too.
+  Only `/healthz` is open (the Docker health check calls it without a token).
+- **First visit.** The gateway maps the email (ASCII letters lowercased) to one game account.
+  Without a mapping, `/` redirects to `/account.html`, where the player picks
+  an account name (same rules as below). The name must be unused: no
+  `account_<name>.dat`, no `auth/<name>.json`, no `GameMaster.txt` entry and
+  no other email linked to it.
+  Existing accounts cannot be taken from that page, so nobody can claim
+  someone else's characters. The choice is final from the page.
+- **Existing accounts** are linked by the admin, as the service user with the
+  service's `MU_SAVE_DIR`:
+
+  ```sh
+  sudo -u mu env MU_SAVE_DIR=/srv/mu/saves /usr/bin/node /opt/mu-online-classic/gateway/server.cjs --link-identity alice@example.com alice
+  ```
+
+  It works for accounts with game data and for new names, refuses an account
+  linked to another email, and moves an email that was linked elsewhere (its
+  old account is freed). A claim left without its email file (an interrupted
+  first visit) does not count as linked and is replaced. It takes effect at once, no restart. To undo a link,
+  delete the two files below while the gateway runs or not.
+- **Adding a player** = adding the email to the Access application's policy.
+  Removing it from the policy only stops new Access logins: existing Access
+  sessions keep working until they expire (the application's session duration),
+  and the gateway accepts their tokens until their `exp`. To lock a player out
+  at once, also revoke their sessions in Zero Trust (Access > Applications >
+  the application > **Revoke existing tokens**, or the user's sessions under
+  My Team > Users > **Revoke**). The mapping stays, so re-adding the email
+  gives back the same account.
+- **Logout:** `/api/logout` redirects to `/cdn-cgi/access/logout` (Cloudflare
+  ends the Access session there). A same-origin `POST` also ends the account's
+  game session at once.
+- **Off in this mode:** `/login.html` redirects to `/`; `/api/login` (and so
+  registration) answers 404; there is no gateway session cookie.
+  `/api/session` answers `{account, email}`. `MU_ALLOW_REGISTER` and
+  `--set-password` only apply to password mode; existing `auth/*.json` files
+  are kept (switching the variables off brings password mode back).
+- **Files:** `MU_SAVE_DIR/identities/email-<sha256 of the email>.json`
+  (`{email, account, created}`) and `identities/account-<account>.json` (the
+  account's claim, created atomically so two players cannot take one name).
+  The log names accounts, never emails.
+- One WebSocket session per account still applies.
+
 ## Accounts and game masters
 
 - Account names: 1-10 characters of `A-Z a-z 0-9 _`, case-insensitive (stored
-  lowercase). Passwords: 6-128 characters, stored as scrypt hashes in
-  `MU_SAVE_DIR/auth/<account>.json`.
+  lowercase), in both modes.
+- The rest of this list up to the sessions applies to password mode only
+  (`MU_ACCESS_*` unset). Passwords: 6-128 characters, stored as scrypt hashes
+  in `MU_SAVE_DIR/auth/<account>.json`.
 - Login limits (IPv6 clients count per /64). Every attempt is counted before
   the password is checked, so parallel requests cannot get past them:
   - failures: 5 per account and IP, and 10 per IP, in 15 minutes; a backstop of
@@ -156,7 +222,8 @@ ticking, 503 otherwise (no login needed, nothing else disclosed).
 ## Backups
 
 Everything worth keeping is in `MU_SAVE_DIR`: `account_*.dat`, `char_*.dat`,
-`warehouse_*.dat`, `item_serial.dat`, `GameMaster.txt` and `auth/`. Each file is
+`warehouse_*.dat`, `item_serial.dat`, `GameMaster.txt`, `auth/` and
+`identities/`. Each file is
 replaced atomically (temp file + rename), so a copy taken while the server runs
 contains no half-written file, but files can be from slightly different moments.
 For a consistent snapshot stop the service first:
@@ -218,9 +285,11 @@ the sockets and exits with code 0. A crash exits with code 1 and
   `Host`.
 - The session cookie gets the `Secure` flag when the request arrived over HTTPS
   (`X-Forwarded-Proto: https`).
-- Cloudflare Access can sit in front of the whole hostname (WebSockets and the
-  `/ws` upgrade carry the Access cookie because they are same-origin). The
-  gateway login is still required; it does not read the Access identity yet.
+- Cloudflare Access sits in front of the whole hostname (WebSockets and the
+  `/ws` upgrade carry the Access cookie because they are same-origin). With
+  `MU_ACCESS_TEAM_DOMAIN`/`MU_ACCESS_AUD` set it is the only login
+  ([Cloudflare Access mode](#cloudflare-access-mode)); without them the gateway
+  password login applies on top of it.
 - Caching: the gateway sends `ETag`/`Last-Modified` on every file, and
   `Cache-Control: public, max-age=604800` only on URLs whose `?v=`/`?t=` equals
   the current version (`CACHE_VERSION` in `web/sw.js`, bumped on every deploy).
@@ -228,14 +297,15 @@ the sockets and exits with code 0. A crash exits with code 1 and
   Cloudflare does not cache `.data` (and some other extensions) by default: add
   a Cache Rule for the hostname, for example `URI Path ends with ".data" or
   ".wasm"` -> Eligible for cache, respect origin TTL. Never cache `/`,
-  `/index.html`, `/login.html` or `/api/*` (they are sent with `no-store`).
+  `/index.html`, `/login.html`, `/account.html` or `/api/*` (they are sent with
+  `no-store`).
 - With `MU_ASSET_BASE_URL` set, the 220 MB pack comes from that site (GitHub
   Pages) and the `.data` part of the Cache Rule only serves the fallback path
   ([DOCKER.md](DOCKER.md#client-asset-on-github-pages)).
 - The `.data` and `.wasm` files (the 220 MB pack among them) are only sent to
   logged-in players (HTTP 401 otherwise), so strangers cannot pull them from the
   Pi in a loop. The game page and the service worker fetch them same-origin,
-  with the session cookie. A copy that Cloudflare already cached is served to
+  with the session cookie (password mode) or the Access token. A copy that Cloudflare already cached is served to
   anyone, which costs the Pi nothing.
 - Terms of service: check Cloudflare's current CDN terms before relying on it to
   deliver the 220 MB pack. They restrict serving a disproportionate amount of
@@ -264,8 +334,11 @@ solo saves kept in IndexedDB.
   memory at startup (`muKeepServerRealm` in `web/app.js`); a list sent by the
   server would need a client rebuild (Windows-only build today).
 - The in-game Save/Import/Export buttons are hidden; saves are server-side.
-- Sessions are in memory; a restart logs everybody out. A password change
-  with `--set-password` does not end sessions already open until a restart.
+- Password mode: sessions are in memory; a restart logs everybody out. A
+  password change with `--set-password` does not end sessions already open until
+  a restart. (Access mode has no gateway sessions: Cloudflare's session applies.)
+- Access mode: an open WebSocket is checked only when it connects, so a player
+  removed from the Access policy keeps playing until that socket closes.
 - A logged-in player can still download the large assets repeatedly (there is
   no per-player download cap); Cloudflare's cache absorbs repeats of the
   versioned URLs.
