@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login123';
+const BUILD_VERSION = window.BUILD_VERSION = 'login124';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -1940,3 +1940,76 @@ document.addEventListener('paste', function (e) {
   e.preventDefault();
   window.muPasteText(text);
 });
+
+// ── 8. Browser shortcuts ────────────────────────────────────────────────────
+// The client's keydown handler (shell_login.cpp on_key) calls preventDefault
+// on every key, so Cmd+Shift+R, Cmd+R, Cmd+T, Cmd+W, Cmd+L... did nothing while
+// the game had the focus. The game binds no Cmd/Meta combination: give every
+// one back to the browser, plus Ctrl+Shift+R and Ctrl+F5 (hard reload on
+// Windows and Linux). Registered before main(), like the paste listener.
+window.addEventListener('keydown', function (e) {
+  var k = (e.key || '').toLowerCase();
+  if (e.metaKey ||
+      (e.ctrlKey && e.shiftKey && (k === 'r' || e.code === 'KeyR')) ||
+      (e.ctrlKey && k === 'f5')) {
+    e.stopImmediatePropagation(); // no preventDefault: the browser acts
+  }
+}, true);
+
+// ── 9. Frame cap ────────────────────────────────────────────────────────────
+// The client draws one frame per requestAnimationFrame (main loop fps 0).
+// Game logic runs in fixed 40 ms steps, but some effects advance once per drawn
+// frame: wing flaps, blinking notices, the Auto button's click every 6 frames.
+// On a 120 Hz screen (ProMotion, gaming monitors) they run twice as fast as on
+// a 60 Hz one. Hand the page at most `cap` frames a second, averaged, whatever
+// the screen. ?fps=N (20-240) changes the cap and is remembered; ?fps=0
+// removes it.
+(function () {
+  var raf = window.requestAnimationFrame;
+  var caf = window.cancelAnimationFrame;
+  if (typeof raf !== 'function') return;
+  var cap = 60;
+  try {
+    var q = new URLSearchParams(location.search || '').get('fps');
+    if (q !== null && /^\d{1,3}$/.test(q)) localStorage.setItem('muMaxFps', q);
+    var saved = localStorage.getItem('muMaxFps');
+    if (saved !== null && /^\d{1,3}$/.test(saved)) cap = +saved;
+  } catch (e) {}
+  if (cap === 0) return;
+  cap = Math.max(20, Math.min(240, cap));
+  var interval = 1000 / cap;
+  // Frames a bit early still count (timestamp jitter); a whole 120/144 Hz
+  // refresh early (7-8 ms) does not.
+  var slack = Math.min(2.5, interval / 4);
+  var due = 0, frameT = NaN, frameOpen = true;
+  // Every callback of one refresh gets the same timestamp, so they all get the
+  // same answer: the game and the gamepad poll stay in step.
+  function open(t) {
+    if (t !== frameT) {
+      frameT = t;
+      if (t - due > interval) due = t; // first frame, or back from a stall
+      frameOpen = t >= due - slack;
+      if (frameOpen) due += interval;
+    }
+    return frameOpen;
+  }
+  var nextId = 0;
+  var live = {};
+  window.requestAnimationFrame = function (cb) {
+    var id = ++nextId;
+    function step(t) {
+      if (!(id in live)) return;
+      if (!open(t)) { live[id] = raf.call(window, step); return; }
+      delete live[id];
+      cb(t);
+    }
+    live[id] = raf.call(window, step);
+    return id;
+  };
+  window.cancelAnimationFrame = function (id) {
+    if (!(id in live)) return;
+    if (typeof caf === 'function') caf.call(window, live[id]);
+    delete live[id];
+  };
+  window.muFrameCap = cap;
+})();

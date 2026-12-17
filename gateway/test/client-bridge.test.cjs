@@ -718,7 +718,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login123$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login124$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);
@@ -1352,4 +1352,110 @@ test('paste: empty clipboard, HTML inputs and a missing module are left alone; g
     const gw = loadPaste({ ws: '/ws' });
     assert.equal(gw.paste('hi').prevented, true);
     assert.equal(String.fromCharCode(...gw.keys.map((k) => k[2])), 'hi');
+});
+
+// ── Browser shortcuts ───────────────────────────────────────────────────────
+test('shortcuts: Cmd combinations and hard reload reach the browser; game keys do not', () => {
+    const { keydown } = loadPaste();
+    assert.equal(keydown({ metaKey: true, shiftKey: true, key: 'R', code: 'KeyR' }).stopped, true, 'Cmd+Shift+R');
+    assert.equal(keydown({ metaKey: true, key: 'r', code: 'KeyR' }).stopped, true, 'Cmd+R');
+    assert.equal(keydown({ metaKey: true, key: 'w', code: 'KeyW' }).stopped, true, 'Cmd+W');
+    assert.equal(keydown({ ctrlKey: true, shiftKey: true, key: 'R', code: 'KeyR' }).stopped, true, 'Ctrl+Shift+R');
+    assert.equal(keydown({ ctrlKey: true, key: 'F5', code: 'F5' }).stopped, true, 'Ctrl+F5');
+    assert.equal(keydown({ key: 'r', code: 'KeyR' }).stopped, false, 'plain r is typed');
+    assert.equal(keydown({ ctrlKey: true, key: 'r', code: 'KeyR' }).stopped, false, 'Ctrl+R left to the game');
+    assert.equal(keydown({ key: 'F5', code: 'F5' }).stopped, false, 'F5 left to the game');
+    assert.equal(keydown({ ctrlKey: true, key: '1', code: 'Digit1' }).stopped, false, 'Ctrl+1 left to the game');
+});
+
+// ── Frame cap ───────────────────────────────────────────────────────────────
+function loadFrames({ search = '', saved = null } = {}) {
+    const queue = [];
+    let rawId = 0;
+    const cancelled = new Set();
+    const store = { data: saved === null ? {} : { muMaxFps: saved } };
+    const localStorage = {
+        getItem: (k) => (k in store.data ? store.data[k] : null),
+        setItem: (k, v) => { store.data[k] = String(v); },
+    };
+    const app = loadApp({
+        globals: {
+            requestAnimationFrame: (cb) => { queue.push({ id: ++rawId, cb }); return rawId; },
+            cancelAnimationFrame: (id) => cancelled.add(id),
+            localStorage,
+            location: { protocol: 'https:', host: 'mu.example.org', hostname: 'mu.example.org', search },
+        },
+    });
+    // One screen refresh at time t: run what was queued before it.
+    const refresh = (t) => {
+        const now = queue.splice(0);
+        now.forEach((f) => { if (!cancelled.has(f.id)) f.cb(t); });
+    };
+    // A loop that asks for the next frame from each frame, like the main loop.
+    const loop = () => {
+        const frames = [];
+        const tick = (t) => { frames.push(t); app.sandbox.requestAnimationFrame(tick); };
+        app.sandbox.requestAnimationFrame(tick);
+        return frames;
+    };
+    return { ...app, refresh, loop, store };
+}
+
+function runScreen(f, hz, ms) {
+    for (let t = 1000; t < 1000 + ms; t += 1000 / hz) f.refresh(t);
+}
+
+test('frame cap: a 120 Hz or 144 Hz screen gets 60 frames a second, a 60 Hz one keeps every frame', () => {
+    for (const [hz, want] of [[60, 60], [120, 60], [144, 60], [75, 60], [50, 50]]) {
+        const f = loadFrames();
+        const frames = f.loop();
+        runScreen(f, hz, 1000);
+        assert.ok(Math.abs(frames.length - want) <= 1, `${hz} Hz: ${frames.length} frames`);
+    }
+    // 60 Hz with timestamps up to 1.5 ms off (Firefox): still every frame.
+    const f = loadFrames();
+    const frames = f.loop();
+    for (let i = 0; i < 60; i++) f.refresh(1000 + i * (1000 / 60) + ((i * 7) % 4 - 1.5));
+    assert.equal(frames.length, 60);
+});
+
+test('frame cap: every callback of one refresh gets the same answer', () => {
+    const f = loadFrames();
+    const a = f.loop();
+    const b = f.loop();
+    runScreen(f, 120, 500);
+    assert.deepEqual(a, b);
+});
+
+test('frame cap: ?fps=N is remembered, ?fps=0 removes the cap, out of range is clamped', () => {
+    const f30 = loadFrames({ search: '?fps=30' });
+    assert.equal(f30.store.data.muMaxFps, '30');
+    const frames = f30.loop();
+    runScreen(f30, 120, 1000);
+    assert.ok(Math.abs(frames.length - 30) <= 1, `${frames.length} frames`);
+
+    const off = loadFrames({ saved: '30', search: '?fps=0' });
+    assert.equal(off.sandbox.muFrameCap, undefined);
+    const all = off.loop();
+    runScreen(off, 120, 1000);
+    assert.ok(all.length >= 119, `${all.length} frames`);
+
+    assert.equal(loadFrames({ saved: '5' }).sandbox.muFrameCap, 20);
+    assert.equal(loadFrames({ saved: '999' }).sandbox.muFrameCap, 240);
+    assert.equal(loadFrames({ saved: 'junk' }).sandbox.muFrameCap, 60);
+});
+
+test('frame cap: cancelAnimationFrame stops a waiting callback; a stall restarts the pace', () => {
+    const f = loadFrames();
+    let ran = 0;
+    const id = f.sandbox.requestAnimationFrame(() => { ran++; });
+    f.sandbox.cancelAnimationFrame(id);
+    f.refresh(1000);
+    assert.equal(ran, 0);
+
+    const frames = f.loop();
+    runScreen(f, 120, 100);
+    const before = frames.length;
+    f.refresh(60000); // tab came back after a minute
+    assert.equal(frames.length, before + 1, 'first frame after the stall is drawn');
 });
