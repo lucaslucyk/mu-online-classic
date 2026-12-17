@@ -39,9 +39,18 @@ on the Pi still works as a [fallback](#10-building-the-image-on-the-pi-fallback)
    docker compose version            # the Compose plugin comes with it
    ```
 
-3. If `docker info` prints `WARNING: No memory limit support`, add
-   `cgroup_enable=memory` to the single line in `/boot/firmware/cmdline.txt` and
-   reboot; otherwise the `mem_limit` in `compose.yaml` is silently ignored.
+3. If `docker info` prints `WARNING: No memory limit support`, the firmware
+   booted the kernel with `cgroup_disable=memory` and the `mem_limit` in
+   `compose.yaml` is silently ignored. Run this in an interactive terminal on the
+   Pi (sudo asks for the password), from the repository:
+
+   ```sh
+   sudo bash docker/pi-enable-memory-cgroup.sh && sudo reboot
+   ```
+
+   It appends `cgroup_memory=1 cgroup_enable=memory` to the single line of
+   `/boot/firmware/cmdline.txt`, checks the write and keeps a `.bak`. After the
+   reboot, `cat /sys/fs/cgroup/cgroup.controllers` must list `memory`.
 4. Storage: saves are small synchronous writes on the game thread, so clone the
    repository onto an ext4 **USB SSD** rather than the SD card when you can
    (`data/` lives next to `compose.yaml`). Avoid exFAT/NTFS. Budget about 1 GB
