@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login118';
+const BUILD_VERSION = window.BUILD_VERSION = 'login119';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -983,6 +983,62 @@ window.muInstallAudio = function () {
     importSave: function () { }
   };
 
+  // Server list: only the realm this server runs. The client's main() fills a
+  // table of 6 realms (src/client/browser/shell_login.cpp): slot i at i*0x21e,
+  // name at +0, channel count at +0x14 (0 hides the slot), channel_id (WORD,
+  // = realm index) at +0x2c. The server's slot is copied to slot 0 and the rest
+  // hidden. A click on slot 0 connects with realm 0, which connect() ignores.
+  // shortcut: patches the client's hardcoded table layout in its heap; upgrade:
+  // rebuild the client with a server list sent by the gateway.
+  var REALM_STRIDE = 0x21e;
+  var REALM_NAMES = ['Arcadia [Easy]', 'Valhalla [Medium]', 'Asgard [Hard]',
+    'Elysium [Easy FUN]', 'Olympus [Med FUN]', 'Atlantis [Hard FUN]'];
+
+  function realmSlotAt(heap, base, i) {
+    var off = base + i * REALM_STRIDE;
+    var name = REALM_NAMES[i];
+    if (off + 0x2e > heap.length) return false;
+    for (var k = 0; k < name.length; k++) if (heap[off + k] !== name.charCodeAt(k)) return false;
+    return heap[off + name.length] === 0 && heap[off + 0x14] === 1 &&
+      (heap[off + 0x2c] | (heap[off + 0x2d] << 8)) === i;
+  }
+
+  window.muKeepServerRealm = function () {
+    var heap = Module.HEAPU8;
+    var found = [];
+    var first = REALM_NAMES[0].charCodeAt(0);
+    for (var at = heap ? heap.indexOf(first) : -1; at !== -1 && found.length < 2; at = heap.indexOf(first, at + 1)) {
+      var all = true;
+      for (var i = 0; i < REALM_NAMES.length && all; i++) all = realmSlotAt(heap, at, i);
+      if (all) found.push(at);
+    }
+    if (found.length !== 1) {
+      console.warn('[GatewayBridge] Realm table not found exactly once (' + found.length + '): server list left as is');
+      return false;
+    }
+    var base = found[0];
+    heap.copyWithin(base, base + realm * REALM_STRIDE, base + (realm + 1) * REALM_STRIDE);
+    for (var s = 1; s < REALM_NAMES.length; s++) heap[base + s * REALM_STRIDE + 0x14] = 0;
+    return true;
+  };
+
+  // Info modal, "Server Realms" tab: only this server's realm card.
+  (function () {
+    var pane = document.getElementById('tabRealms');
+    if (!pane) return;
+    var keep = ['realm-easy', 'realm-medium', 'realm-hard', 'realm-fun-easy', 'realm-fun-medium', 'realm-fun-hard'][realm];
+    var cards = pane.querySelectorAll('.mu-realm-card');
+    for (var i = 0; i < cards.length; i++) {
+      if (!cards[i].classList.contains(keep)) cards[i].style.display = 'none';
+    }
+    var title = pane.querySelector('.mu-section-title');
+    if (title) title.textContent = 'Server Realm';
+    var sub = pane.querySelector('.mu-section-sub');
+    if (sub) sub.textContent = 'This server runs a single realm, shared by every player on it.';
+    var tabBtn = document.querySelector ? document.querySelector('[data-tab="tabRealms"]') : null;
+    if (tabBtn) tabBtn.textContent = '⚔️ Server Realm';
+  })();
+
   window.soloSaveGameNow = function () { };
   window.soloExportSave = function () { };
   window.soloImportSave = function () { };
@@ -1525,4 +1581,6 @@ var Module = {
     };
   }]
 };
+// Gateway mode (section 4w): postRun runs right after main() filled the realm table.
+if (window.muKeepServerRealm) Module.postRun = [window.muKeepServerRealm];
 window.Module = Module;

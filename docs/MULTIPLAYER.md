@@ -259,9 +259,10 @@ solo saves kept in IndexedDB.
 
 ## Known limits
 
-- The client still shows the six solo realms; all of them join the same world
-  with the server's difficulty (the badge shows it). Changing the list needs a
-  client rebuild (Windows-only build today).
+- The client's server list and the "Server Realm" tab show only the realm set
+  by `MU_DIFFICULTY`. The page patches the client's hardcoded six-realm table in
+  memory at startup (`muKeepServerRealm` in `web/app.js`); a list sent by the
+  server would need a client rebuild (Windows-only build today).
 - The in-game Save/Import/Export buttons are hidden; saves are server-side.
 - Sessions are in memory; a restart logs everybody out. A password change
   with `--set-password` does not end sessions already open until a restart.

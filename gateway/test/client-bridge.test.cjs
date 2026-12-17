@@ -46,7 +46,7 @@ FakeWebSocket.CLOSING = 2;
 FakeWebSocket.CLOSED = 3;
 
 // `assetFetch(url, init)` answers every fetch but /api/session (the asset tests).
-function loadApp({ gateway, sessionStatus = 200, assetFetch, navigator = {}, caches }) {
+function loadApp({ gateway, sessionStatus = 200, assetFetch, navigator = {}, caches, elements = {} }) {
     FakeWebSocket.instances = [];
     const workers = [];
     const fetches = [];
@@ -56,7 +56,7 @@ function loadApp({ gateway, sessionStatus = 200, assetFetch, navigator = {}, cac
         location: { protocol: 'https:', host: 'mu.example.org', hostname: 'mu.example.org', search: '', replace(u) { sandbox.redirectedTo = u; }, reload() { sandbox.reloaded = true; } },
         document: {
             readyState: 'complete',
-            getElementById: () => null,
+            getElementById: (id) => elements[id] || null,
             querySelectorAll: () => [],
             addEventListener() {},
             hasFocus: () => true,
@@ -206,7 +206,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login118$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login119$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);
@@ -216,6 +216,88 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     assert.deepEqual(workers[0].posted.slice(1).map((m) => m.action), ['SWITCH_REALM', 'CONNECT_PLAYER']);
     assert.equal(workers[0].posted[1].payload.mode, 3);
     assert.equal(FakeWebSocket.instances.length, 0, 'solo never opens a WebSocket');
+});
+
+// ── Server list: only the server's realm (window.muKeepServerRealm) ────────
+
+const REALM_STRIDE = 0x21e;
+const REALMS = ['Arcadia [Easy]', 'Valhalla [Medium]', 'Asgard [Hard]', 'Elysium [Easy FUN]', 'Olympus [Med FUN]', 'Atlantis [Hard FUN]'];
+const REALM_LOADS = [25, 50, 75, 25, 50, 75];
+
+// The table as src/client/browser/shell_login.cpp main() fills it.
+function writeRealmTable(heap, base) {
+    REALMS.forEach((name, i) => {
+        const off = base + i * REALM_STRIDE;
+        for (let k = 0; k < name.length; k++) heap[off + k] = name.charCodeAt(k);
+        heap[off + 0x14] = 1;
+        heap[off + 0x2c] = i;
+        heap[off + 0x2e] = REALM_LOADS[i];
+    });
+}
+const slotName = (heap, off) => String.fromCharCode(...heap.subarray(off, heap.indexOf(0, off)));
+const visibleSlots = (heap, base) => [0, 1, 2, 3, 4, 5].filter((i) => heap[base + i * REALM_STRIDE + 0x14] !== 0);
+
+for (const difficulty of [0, 1, 5]) {
+    test(`gateway mode: the server list shows only the server's realm (difficulty ${difficulty})`, () => {
+        const { sandbox } = loadApp({ gateway: { ws: '/ws', difficulty } });
+        const M = sandbox.Module;
+        assert.equal(M.postRun.length, 1);
+        assert.equal(M.postRun[0], sandbox.muKeepServerRealm, 'runs right after main()');
+        const heap = M.HEAPU8;
+        heap.set(Buffer.from('Arcadia [Easy]\0'), 500); // a lone copy of the name (its string literal)
+        const base = 4000;
+        writeRealmTable(heap, base);
+        assert.equal(M.postRun[0](), true);
+        assert.deepEqual(visibleSlots(heap, base), [0]);
+        assert.equal(slotName(heap, base), REALMS[difficulty]);
+        assert.equal(heap[base + 0x2c] | (heap[base + 0x2d] << 8), difficulty, 'channel id of the server realm');
+        assert.equal(heap[base + 0x2e], REALM_LOADS[difficulty]);
+        assert.equal(slotName(heap, 500), 'Arcadia [Easy]', 'nothing else is touched');
+    });
+}
+
+test('gateway mode: no write when the realm table is missing or found twice', () => {
+    for (const bases of [[], [4000, 9000]]) {
+        const { sandbox } = loadApp({ gateway: { ws: '/ws', difficulty: 1 } });
+        const heap = sandbox.Module.HEAPU8;
+        heap.set(Buffer.from('Arcadia [Easy]\0'), 500);
+        bases.forEach((b) => writeRealmTable(heap, b));
+        const before = Uint8Array.from(heap);
+        assert.equal(sandbox.muKeepServerRealm(), false);
+        assert.deepEqual(heap, before);
+    }
+    // A table that differs from the expected layout (slot 2 renamed) is left alone.
+    const { sandbox } = loadApp({ gateway: { ws: '/ws', difficulty: 1 } });
+    const heap = sandbox.Module.HEAPU8;
+    writeRealmTable(heap, 4000);
+    heap[4000 + 2 * REALM_STRIDE] = 0x42;
+    const before = Uint8Array.from(heap);
+    assert.equal(sandbox.muKeepServerRealm(), false);
+    assert.deepEqual(heap, before);
+});
+
+test('gateway mode: the Server Realms tab shows only the server realm card', () => {
+    const el = (cls) => ({ style: {}, textContent: 'x', classList: { contains: (c) => c === cls } });
+    const classes = ['realm-easy', 'realm-medium', 'realm-hard', 'realm-fun-easy', 'realm-fun-medium', 'realm-fun-hard'];
+    const cards = classes.map((c) => el(c));
+    const title = el(), sub = el();
+    const pane = {
+        querySelectorAll: (q) => (q === '.mu-realm-card' ? cards : []),
+        querySelector: (q) => ({ '.mu-section-title': title, '.mu-section-sub': sub })[q] || null,
+    };
+    loadApp({ gateway: { ws: '/ws', difficulty: 1 }, elements: { tabRealms: pane } });
+    assert.deepEqual(cards.map((c) => c.style.display !== 'none'), [false, true, false, false, false, false]);
+    assert.equal(title.textContent, 'Server Realm');
+    assert.match(sub.textContent, /single realm/);
+});
+
+test('solo mode: the server list and the Server Realms tab are untouched', () => {
+    const cards = [{ style: {}, classList: { contains: () => false } }];
+    const pane = { querySelectorAll: () => cards, querySelector: () => null };
+    const { sandbox } = loadApp({ gateway: null, elements: { tabRealms: pane } });
+    assert.equal(sandbox.muKeepServerRealm, undefined);
+    assert.equal(sandbox.Module.postRun, undefined);
+    assert.equal(cards[0].style.display, undefined);
 });
 
 // ── Game asset pack from a CDN (MU_GATEWAY.assetUrl) ──────────────────────
