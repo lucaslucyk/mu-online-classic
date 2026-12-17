@@ -26,6 +26,7 @@ scratch/
 src/client/
 !src/client/Client/Data/Enc1.dat
 !src/client/Client/Data/Dec2.dat
+!src/client/Client/Config.ini
 src/server/build/
 build/
 # Docker always builds the module from src/server (Dockerfile stage wasm).

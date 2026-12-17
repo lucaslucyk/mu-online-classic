@@ -89,6 +89,7 @@ COPY src/server/Data src/server/Data
 COPY src/server/test src/server/test
 # The packet encryption keys the test client uses (gateway/test/lib/mu-protocol.cjs).
 COPY src/client/Client/Data/Enc1.dat src/client/Client/Data/Dec2.dat src/client/Client/Data/
+COPY src/client/Client/Config.ini src/client/Client/
 COPY --exclude=**/shell_login.data* web/ web/
 # The tests only read a few bytes of the 220 MB pack (range requests): a small stand-in.
 RUN node -e "require('fs').writeFileSync('web/shell_login.data', Buffer.alloc(4096))"
