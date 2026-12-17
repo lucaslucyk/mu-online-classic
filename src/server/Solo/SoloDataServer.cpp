@@ -640,7 +640,8 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 						initChar.Experience = 0;
 						initChar.Money = 1000;
 
-						int classIdx = lpSend->Class % MAX_CLASS;
+						// lpSend->Class is the DB class (DW 0, DK 16, FE 32, MG 48): the class index is Class / 16.
+						int classIdx = (lpSend->Class / 16) % MAX_CLASS;
 						initChar.Strength = gDefaultClassInfo.m_DefaultClassInfo[classIdx].Strength;
 						initChar.Dexterity = gDefaultClassInfo.m_DefaultClassInfo[classIdx].Dexterity;
 						initChar.Vitality = gDefaultClassInfo.m_DefaultClassInfo[classIdx].Vitality;
@@ -652,9 +653,9 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 						initChar.BP = 20;
 						initChar.MaxBP = 20;
 
-						initChar.Map = (lpSend->Class == CLASS_FE) ? 3 : 0;
-						initChar.X = (lpSend->Class == CLASS_FE) ? 175 : 125;
-						initChar.Y = (lpSend->Class == CLASS_FE) ? 115 : 125;
+						initChar.Map = (classIdx == CLASS_FE) ? 3 : 0;
+						initChar.X = (classIdx == CLASS_FE) ? 175 : 125;
+						initChar.Y = (classIdx == CLASS_FE) ? 115 : 125;
 						initChar.Dir = 3;
 
 						std::memset(initChar.Inventory, 0xFF, sizeof(initChar.Inventory));
