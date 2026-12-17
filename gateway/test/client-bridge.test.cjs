@@ -45,12 +45,62 @@ FakeWebSocket.OPEN = 1;
 FakeWebSocket.CLOSING = 2;
 FakeWebSocket.CLOSED = 3;
 
-// `assetFetch(url, init)` answers every fetch but /api/session (the asset tests).
+// Fake timers for the page: setTimeout/clearTimeout/Date.now of the sandbox.
+// Nothing runs until tick(ms); Date.now starts at the real time and moves only with tick.
+function fakeClock() {
+    const base = Date.now();
+    let offset = 0;
+    let seq = 0;
+    const timers = new Map(); // id -> { at, fn, args }
+    const now = () => base + offset;
+    const clock = {
+        now,
+        setTimeout: (fn, ms, ...args) => { timers.set(++seq, { at: now() + Math.max(0, Number(ms) || 0), fn, args }); return seq; },
+        clearTimeout: (id) => { timers.delete(id); },
+        pending: () => timers.size,
+        // Runs every timer due within `ms` from now, in order, then moves the clock to the end.
+        tick(ms = 0) {
+            const until = now() + ms;
+            for (;;) {
+                let next = null;
+                for (const [id, t] of timers) if (t.at <= until && (!next || t.at < next[1].at)) next = [id, t];
+                if (!next) break;
+                timers.delete(next[0]);
+                offset += Math.max(0, next[1].at - now());
+                next[1].fn(...next[1].args);
+            }
+            offset += Math.max(0, until - now());
+        },
+    };
+    clock.Date = class extends Date {};
+    clock.Date.now = now;
+    return clock;
+}
+
+// Minimal DOM elements: appendChild registers an element with an id for getElementById.
+function fakeElement(tagName, elements) {
+    return {
+        tagName, style: {}, attributes: {}, children: [], parentNode: null, textContent: '',
+        setAttribute(k, v) { this.attributes[k] = String(v); },
+        appendChild(c) { c.parentNode = this; this.children.push(c); if (c.id) elements[c.id] = c; return c; },
+        removeChild(c) {
+            this.children = this.children.filter((x) => x !== c);
+            c.parentNode = null;
+            if (c.id && elements[c.id] === c) delete elements[c.id];
+            return c;
+        },
+    };
+}
+
+// `assetFetch(url, init)` answers every fetch but /api/session and /healthz (the asset tests).
 // `sessionFetch(init)` answers /api/session (default: a response with `sessionStatus`).
+// `healthFetch(init)` answers /healthz (default: 503 {ok:false}).
 // `docListeners` / `winListeners` record addEventListener calls as { fn, capture };
+// `clock` drives the page's setTimeout and Date.now (fakeClock);
 // `globals` adds or overrides sandbox globals (FS, innerHeight, localStorage, ...).
-function loadApp({ gateway, sessionStatus = 200, sessionFetch, assetFetch, navigator = {}, caches, elements = {}, globals = {} }) {
+function loadApp({ gateway, sessionStatus = 200, sessionFetch, assetFetch, healthFetch, navigator = {}, caches, elements = {}, globals = {} }) {
     FakeWebSocket.instances = [];
+    const clock = fakeClock();
     const docListeners = {};
     const winListeners = {};
     const record = (into) => (type, fn, capture) => { (into[type] = into[type] || []).push({ fn, capture: !!capture }); };
@@ -58,10 +108,16 @@ function loadApp({ gateway, sessionStatus = 200, sessionFetch, assetFetch, navig
     const fetches = [];
     const sandbox = {
         console: { log() {}, warn() {}, error() {} },
-        setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams, Uint8Array, Promise, ReadableStream, Response,
-        location: { protocol: 'https:', host: 'mu.example.org', hostname: 'mu.example.org', search: '', replace(u) { sandbox.redirectedTo = u; }, reload() { sandbox.reloaded = true; } },
+        setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, Date: clock.Date, setInterval, clearInterval, URL, URLSearchParams, Uint8Array, Promise, ReadableStream, Response,
+        location: {
+            protocol: 'https:', host: 'mu.example.org', hostname: 'mu.example.org', search: '',
+            replace(u) { sandbox.redirectedTo = u; },
+            reload() { sandbox.reloaded = true; sandbox.reloads = (sandbox.reloads || 0) + 1; },
+        },
         document: {
             readyState: 'complete',
+            body: fakeElement('body', elements),
+            createElement: (tag) => fakeElement(tag, elements),
             getElementById: (id) => elements[id] || null,
             querySelectorAll: () => [],
             addEventListener: record(docListeners),
@@ -73,6 +129,10 @@ function loadApp({ gateway, sessionStatus = 200, sessionFetch, assetFetch, navig
         Worker: class { constructor(url) { this.url = url; this.posted = []; workers.push(this); } postMessage(m) { this.posted.push(m); } },
         fetch: (url, init) => {
             fetches.push(url);
+            if (url === '/healthz') {
+                if (healthFetch) return healthFetch(init);
+                return Promise.resolve({ type: 'basic', status: 503, ok: false, json: async () => ({ ok: false }) });
+            }
             if (assetFetch && url !== '/api/session') return assetFetch(url, init);
             if (sessionFetch) return sessionFetch(init);
             return Promise.resolve({ status: sessionStatus, ok: sessionStatus === 200 });
@@ -95,7 +155,7 @@ function loadApp({ gateway, sessionStatus = 200, sessionFetch, assetFetch, navig
     M._mu_net_get_push_buffer = () => 16;
     M._mu_net_push_packet = (len) => pushes.push(Uint8Array.from(heap.subarray(16, 16 + len)));
     M._mu_net_push_disconnect = () => pushes.push('disconnect');
-    return { sandbox, workers, fetches, pushes, docListeners, winListeners };
+    return { sandbox, workers, fetches, pushes, docListeners, winListeners, clock, elements };
 }
 
 const flush = () => new Promise((r) => setImmediate(r));
@@ -171,7 +231,7 @@ test('gateway mode: WebSocket bridge, no server worker', async () => {
 
 for (const code of [4000, 4001, 4002, 4008, 4009]) {
     test(`gateway mode: close ${code} ends the session for good (no reconnect until reload)`, async () => {
-        const { sandbox, pushes } = loadApp({ gateway: { ws: '/ws' } });
+        const { sandbox, pushes, clock, fetches, elements } = loadApp({ gateway: { ws: '/ws' } });
         const toasts = [];
         sandbox.muShowToast = (m) => toasts.push(m);
         const bridge = sandbox.soloBridge;
@@ -187,9 +247,17 @@ for (const code of [4000, 4001, 4002, 4008, 4009]) {
         // The client's auto-reconnect: fails locally, without a new WebSocket.
         for (let i = 0; i < 3; i++) bridge.connect(0);
         assert.equal(FakeWebSocket.instances.length, 1, 'no new socket');
-        await new Promise((r) => setTimeout(r, 10));
+        clock.tick(0);
         assert.deepEqual(pushes, ['disconnect', 'disconnect', 'disconnect', 'disconnect'], 'each attempt fails with FD_CLOSE');
         bridge.send(new Uint8Array([0xC1, 3, 1])); // ignored, no socket
+
+        // No auto-recovery: the server decided, only a reload starts again.
+        clock.tick(60000);
+        await settle();
+        assert.equal(healthPolls(fetches), 0, 'no /healthz polling');
+        assert.equal(elements.muReconnect, undefined, 'no reconnect box');
+        assert.ok(elements.muSessionEnded, 'the terminal overlay');
+        assert.equal(sandbox.reloaded, undefined);
     });
 }
 
@@ -202,6 +270,249 @@ test('gateway mode: a non-terminal close still lets the client reconnect', () =>
     FakeWebSocket.instances[0]._close(1001, 'Server is shutting down');
     bridge.connect(0);
     assert.equal(FakeWebSocket.instances.length, 2);
+});
+
+// ── Auto-recovery after a server restart or a lost connection ──────────────
+
+const HEALTH_UP = { type: 'basic', status: 200, ok: true, json: async () => ({ ok: true }) };
+const HEALTH_DOWN = { type: 'basic', status: 503, ok: false, json: async () => ({ ok: false }) };
+const HEALTH_LOGIN = { type: 'opaqueredirect', status: 0, ok: false };
+
+// /healthz stand-in: the answers in order, the last one repeated; records each init.
+function healthAnswers(...answers) {
+    const inits = [];
+    const fn = (init) => {
+        inits.push(init);
+        const a = answers[Math.min(inits.length - 1, answers.length - 1)];
+        return typeof a === 'function' ? a() : Promise.resolve(a);
+    };
+    return { inits, fn };
+}
+
+const healthPolls = (fetches) => fetches.filter((u) => u === '/healthz').length;
+const settle = async () => { for (let i = 0; i < 5; i++) await flush(); };
+
+// Connects, opens (unless `open` is false) and closes the socket from the server side.
+function serverClose(sandbox, code, reason = '', open = true) {
+    const bridge = sandbox.soloBridge;
+    bridge.flushQueue();
+    bridge.connect(0);
+    const ws = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+    if (open) ws._open();
+    ws._close(code, reason);
+    return ws;
+}
+
+for (const [code, reason] of [[1001, 'Server is shutting down'], [1006, ''], [1011, ''], [1012, '']]) {
+    test(`gateway mode: close ${code} waits for /healthz and reloads once the server is back`, async () => {
+        const health = healthAnswers(HEALTH_DOWN, () => Promise.reject(new TypeError('Failed to fetch')), HEALTH_UP);
+        const toasts = [];
+        const { sandbox, fetches, pushes, clock, elements } = loadApp({ gateway: { ws: '/ws' }, healthFetch: health.fn });
+        sandbox.muShowToast = (m) => toasts.push(m);
+        serverClose(sandbox, code, reason);
+        assert.deepEqual(pushes, ['disconnect'], 'the client still sees FD_CLOSE');
+
+        const box = elements.muReconnect;
+        assert.ok(box, 'reconnect box shown');
+        assert.match(box.className, /\bmu-toast\b/);
+        assert.equal(box.children[0].textContent, 'Server restarting - reconnecting automatically...');
+        assert.equal(box.children[1].textContent, 'Reload now');
+        assert.equal(toasts.length, 0, 'no generic "Disconnected" toast on top of it');
+
+        clock.tick(2999);
+        await settle();
+        assert.equal(healthPolls(fetches), 0, 'the first poll comes after 3 s');
+        clock.tick(1);
+        await settle();
+        assert.equal(healthPolls(fetches), 1);
+        assert.equal(health.inits[0].cache, 'no-store');
+        assert.equal(health.inits[0].redirect, 'manual');
+        assert.equal(health.inits[0].credentials, 'same-origin');
+        assert.equal(sandbox.reloaded, undefined, '503: keeps waiting');
+
+        clock.tick(3000);
+        await settle();
+        assert.equal(healthPolls(fetches), 2);
+        assert.equal(sandbox.reloaded, undefined, 'network error: keeps waiting');
+
+        clock.tick(3000);
+        await settle();
+        assert.equal(healthPolls(fetches), 3);
+        assert.equal(sandbox.reloads, 1, '200 {ok:true}: reloaded');
+
+        clock.tick(60000);
+        await settle();
+        assert.equal(healthPolls(fetches), 3, 'polling stopped');
+        assert.equal(sandbox.reloads, 1, 'reloaded once');
+        assert.equal(clock.pending(), 0);
+
+        // The Reload now button reloads at once.
+        box.children[1].onclick();
+        assert.equal(sandbox.reloads, 2);
+    });
+}
+
+test('gateway mode: one recovery loop at a time; a socket that opens again ends it', async () => {
+    const { sandbox, fetches, clock, elements } = loadApp({ gateway: { ws: '/ws' } }); // /healthz: 503
+    serverClose(sandbox, 1001, 'Server is shutting down');
+    // The client's own reconnect (typed login) retries while the server is down.
+    serverClose(sandbox, 1006, '', false);
+    serverClose(sandbox, 1006, '', false);
+    clock.tick(3000);
+    await settle();
+    assert.equal(healthPolls(fetches), 1, 'one poll per 3 s, not one per close');
+    assert.equal(clock.pending(), 1);
+
+    // Its next attempt gets through: no reload needed.
+    sandbox.soloBridge.connect(0);
+    FakeWebSocket.instances[FakeWebSocket.instances.length - 1]._open();
+    assert.equal(elements.muReconnect, undefined, 'box removed');
+    assert.equal(clock.pending(), 0, 'no poll pending');
+    clock.tick(60000);
+    await settle();
+    assert.equal(healthPolls(fetches), 1);
+    assert.equal(sandbox.reloaded, undefined);
+});
+
+test('gateway mode: a socket refused while the server is healthy never turns into a reload loop', async () => {
+    const health = healthAnswers(HEALTH_UP, HEALTH_UP, HEALTH_DOWN, HEALTH_UP);
+    const { sandbox, fetches, clock } = loadApp({ gateway: { ws: '/ws' }, healthFetch: health.fn });
+    serverClose(sandbox, 1006, '', false); // never opened (rate limit, proxy, ...)
+    for (let i = 0; i < 2; i++) {
+        clock.tick(3000);
+        await settle();
+    }
+    assert.equal(healthPolls(fetches), 2);
+    assert.equal(sandbox.reloaded, undefined, 'healthy and never connected: no reload');
+    clock.tick(3000);
+    await settle();
+    clock.tick(3000);
+    await settle();
+    assert.equal(sandbox.reloads, 1, 'after a poll saw the server down, its return reloads');
+});
+
+test('gateway mode: an Access redirect of /healthz reloads the page', async () => {
+    const health = healthAnswers(HEALTH_LOGIN);
+    const { sandbox, fetches, clock } = loadApp({ gateway: { ws: '/ws' }, healthFetch: health.fn, globals: { sessionStorage: fakeSessionStorage() } });
+    serverClose(sandbox, 1001, 'Server is shutting down');
+    clock.tick(3000);
+    await settle();
+    assert.equal(sandbox.reloads, 1);
+    clock.tick(60000);
+    await settle();
+    assert.equal(healthPolls(fetches), 1, 'polling stopped');
+    assert.equal(sandbox.reloads, 1);
+});
+
+test('gateway mode: the recovery gives up after 10 minutes and keeps the Reload button', async () => {
+    const { sandbox, fetches, clock, elements } = loadApp({ gateway: { ws: '/ws' } }); // /healthz: 503
+    serverClose(sandbox, 1006);
+    for (let i = 0; i < 210; i++) {
+        clock.tick(3000);
+        await settle();
+    }
+    assert.equal(healthPolls(fetches), 200, 'polls every 3 s for 10 minutes');
+    assert.equal(clock.pending(), 0, 'then stops');
+    const box = elements.muReconnect;
+    assert.match(box.children[0].textContent, /did not come back/);
+    assert.equal(box.children[1].textContent, 'Reload now');
+    assert.equal(sandbox.reloaded, undefined);
+
+    // A later close does not start another loop.
+    serverClose(sandbox, 1006, '', false);
+    clock.tick(60000);
+    await settle();
+    assert.equal(healthPolls(fetches), 200);
+});
+
+test('gateway mode: closes 4003 and 1000 from elsewhere: only 4xxx skips the recovery', async () => {
+    let app = loadApp({ gateway: { ws: '/ws' } });
+    const toasts = [];
+    app.sandbox.muShowToast = (m) => toasts.push(m);
+    serverClose(app.sandbox, 4003, 'Disconnected by the server');
+    app.clock.tick(60000);
+    await settle();
+    assert.equal(healthPolls(app.fetches), 0, '4003: the gateway ended the session');
+    assert.deepEqual(toasts, ['Disconnected: Disconnected by the server']);
+
+    // A 1000 on the current socket did not come from this page (its own closes bump gen).
+    app = loadApp({ gateway: { ws: '/ws' } });
+    serverClose(app.sandbox, 1000);
+    app.clock.tick(3000);
+    await settle();
+    assert.equal(healthPolls(app.fetches), 1);
+});
+
+test('gateway mode: intentional closes (disconnect, exit, logout) never start a recovery', async () => {
+    // The client closes its socket (logout to the server list, character select, ...).
+    let app = loadApp({ gateway: { ws: '/ws' } });
+    let bridge = app.sandbox.soloBridge;
+    bridge.flushQueue();
+    bridge.connect(0);
+    let ws = FakeWebSocket.instances[0];
+    ws._open();
+    bridge.disconnect();
+    ws._close(1000, 'Client disconnect');
+    app.clock.tick(60000);
+    await settle();
+    assert.equal(healthPolls(app.fetches), 0, 'disconnect');
+    assert.equal(app.elements.muReconnect, undefined);
+
+    // Logged out from the account page: the gateway kicks with 4000.
+    app = loadApp({ gateway: { ws: '/ws' } });
+    serverClose(app.sandbox, 4000, 'Logged out');
+    app.clock.tick(60000);
+    await settle();
+    assert.equal(healthPolls(app.fetches), 0, 'logout');
+
+    // Exit: reloads after the close, once, without polling.
+    app = loadApp({ gateway: { ws: '/ws' } });
+    bridge = app.sandbox.soloBridge;
+    bridge.flushQueue();
+    bridge.connect(0);
+    ws = FakeWebSocket.instances[0];
+    ws._open();
+    app.sandbox.soloExitGame();
+    ws._close(1006, '');
+    bridge.connect(0); // the client may still try while the page reloads
+    FakeWebSocket.instances[1]._close(1006, '');
+    app.clock.tick(60000);
+    await settle();
+    assert.equal(healthPolls(app.fetches), 0, 'exit');
+    assert.equal(app.elements.muReconnect, undefined);
+    assert.equal(app.sandbox.reloads, 1);
+});
+
+for (const event of ['pagehide', 'beforeunload']) {
+    test(`gateway mode: a close after ${event} (the page is unloading) starts no recovery`, async () => {
+        const { sandbox, fetches, clock, elements, winListeners } = loadApp({ gateway: { ws: '/ws' } });
+        const bridge = sandbox.soloBridge;
+        bridge.flushQueue();
+        bridge.connect(0);
+        const ws = FakeWebSocket.instances[0];
+        ws._open();
+        winListeners[event].forEach((l) => l.fn({}));
+        ws._close(1001, 'Going away');
+        clock.tick(60000);
+        await settle();
+        assert.equal(healthPolls(fetches), 0);
+        assert.equal(elements.muReconnect, undefined);
+        assert.equal(sandbox.reloaded, undefined);
+    });
+}
+
+test('gateway mode: pagehide pauses a running recovery; a bfcache restore resumes it', async () => {
+    const { sandbox, fetches, clock, winListeners } = loadApp({ gateway: { ws: '/ws' }, healthFetch: healthAnswers(HEALTH_UP).fn });
+    serverClose(sandbox, 1001, 'Server is shutting down');
+    winListeners.pagehide.forEach((l) => l.fn({ persisted: true }));
+    clock.tick(60000);
+    await settle();
+    assert.equal(healthPolls(fetches), 0, 'paused');
+    winListeners.pageshow.forEach((l) => l.fn({ persisted: true }));
+    clock.tick(3000);
+    await settle();
+    assert.equal(healthPolls(fetches), 1);
+    assert.equal(sandbox.reloads, 1);
 });
 
 test('gateway mode: an expired session redirects to the login page', async () => {
@@ -231,7 +542,7 @@ test('gateway mode: an Access redirect of /api/session reloads the page, at most
     const inits = [];
     const sessionStorage = fakeSessionStorage();
     let answer = () => Promise.resolve({ type: 'basic', status: 200, ok: true });
-    const { sandbox } = loadApp({
+    const { sandbox, clock } = loadApp({
         gateway: { ws: '/ws' },
         sessionFetch: (init) => { inits.push(init); return answer(); },
         globals: { sessionStorage },
@@ -252,7 +563,7 @@ test('gateway mode: an Access redirect of /api/session reloads the page, at most
     assert.equal(sandbox.reloaded, undefined, 'no reload loop');
 
     // Once the minute has passed it may reload again.
-    sessionStorage.map.set('muSessionReloadAt', String(Date.now() - 61000));
+    sessionStorage.map.set('muSessionReloadAt', String(clock.now() - 61000));
     await dropSocket(sandbox);
     assert.equal(sandbox.reloaded, true);
 });
@@ -284,7 +595,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login121$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login122$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);

@@ -314,6 +314,31 @@ header.mu-topbar {
   opacity: 1;
 }
 
+/* A toast with a button that stays up (gateway reconnect, web/app.js 4w):
+   below the top bar, apart from the bottom #muToast. */
+.mu-toast.mu-toast-action {
+  top: 52px;
+  bottom: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  pointer-events: auto;
+  white-space: normal;
+  max-width: calc(100vw - 24px);
+  z-index: 100000;
+}
+
+.mu-toast.mu-toast-action button {
+  padding: 4px 12px;
+  font: inherit;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 /* Responsive adjustments for top bar */
 @media (max-width: 1080px) {
   .mu-brand-desc,

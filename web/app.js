@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login121';
+const BUILD_VERSION = window.BUILD_VERSION = 'login122';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -872,18 +872,20 @@ window.muInstallAudio = function () {
   // Reloads the page so Cloudflare Access (Access mode) can show its login again,
   // at most once per SESSION_RELOAD_MS (sessionStorage) to never loop. Without
   // sessionStorage nothing guards against a loop, so it does not reload.
+  // Returns true when it reloaded.
   var SESSION_RELOAD_KEY = 'muSessionReloadAt';
   var SESSION_RELOAD_MS = 60000;
   function reloadForLogin() {
     try {
       var now = Date.now();
       var last = Number(window.sessionStorage.getItem(SESSION_RELOAD_KEY)) || 0;
-      if (now >= last && now - last < SESSION_RELOAD_MS) return;
+      if (now >= last && now - last < SESSION_RELOAD_MS) return false;
       window.sessionStorage.setItem(SESSION_RELOAD_KEY, String(now));
     } catch (e) {
-      return;
+      return false;
     }
     window.location.reload();
+    return true;
   }
 
   // A closed socket may mean the login session expired: go back to the form
@@ -917,6 +919,7 @@ window.muInstallAudio = function () {
   }
 
   function showBlockedOverlay(msg) {
+    cancelRecovery();
     if (window.muShowToast) window.muShowToast(msg + ' Reload the page to play here.', 600000);
     if (!document.createElement || !document.body || document.getElementById('muSessionEnded')) return;
     var box = document.createElement('div');
@@ -933,6 +936,127 @@ window.muInstallAudio = function () {
     box.appendChild(text);
     box.appendChild(btn);
     document.body.appendChild(box);
+  }
+
+  // Recovery after a server restart or a lost connection. The client's own
+  // reconnect (src/client/src/Net/Reconnect.cpp) only runs after a typed login;
+  // after the automatic login it just prints "You have been disconnected" and
+  // stays there. So when the socket closes with a code that is not the
+  // gateway's own decision (4xxx: TERMINAL_CLOSE, 4003) - 1001 on shutdown,
+  // 1006 when the network or the process drops, 1011-1013, ... - the page polls
+  // GET /healthz and reloads once it answers {ok:true}; the new page logs in
+  // again. Our own closes (disconnect, connect, exit) never get here: they bump
+  // `gen` first, and exit also sets `exiting`.
+  var RECOVERY_POLL_MS = 3000;
+  var RECOVERY_LIMIT_MS = 10 * 60 * 1000;
+  var RECOVERY_MSG = 'Server restarting - reconnecting automatically...';
+  var unloading = false; // the browser closes the socket itself on unload
+  var exiting = false;   // soloExitGame
+  // While set, no other recovery starts: { timer, deadline, armed, done, reloading }.
+  // `armed`: a healthy server may reload the page. True once the lost socket
+  // had been open or a poll saw the server down, so a socket the gateway
+  // refuses while healthy (rate limit, proxy) never turns into a reload loop.
+  var recovery = null;
+  var recoveryText = null;
+
+  window.addEventListener('pagehide', function () {
+    unloading = true;
+    if (recovery && recovery.timer) {
+      clearTimeout(recovery.timer);
+      recovery.timer = null;
+    }
+  });
+  window.addEventListener('beforeunload', function () { unloading = true; });
+  window.addEventListener('pageshow', function (ev) {
+    if (!ev || !ev.persisted) return;
+    unloading = false; // back from the bfcache: resume a recovery the pagehide paused
+    if (recovery && !recovery.done && !recovery.timer) recovery.timer = setTimeout(pollHealth, RECOVERY_POLL_MS);
+  });
+
+  // Small non-blocking box over the top bar (.mu-toast styles), with a button.
+  function showRecoveryBox(msg) {
+    if (!document.createElement || !document.body) return;
+    if (!document.getElementById('muReconnect')) {
+      var box = document.createElement('div');
+      box.id = 'muReconnect';
+      box.className = 'mu-toast mu-toast-action show';
+      box.setAttribute('role', 'status');
+      recoveryText = document.createElement('span');
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Reload now';
+      btn.onclick = function () { window.location.reload(); };
+      box.appendChild(recoveryText);
+      box.appendChild(btn);
+      document.body.appendChild(box);
+    }
+    if (recoveryText) recoveryText.textContent = msg;
+  }
+
+  function hideRecoveryBox() {
+    var box = document.getElementById('muReconnect');
+    if (box && box.parentNode) box.parentNode.removeChild(box);
+    recoveryText = null;
+  }
+
+  // Returns true when a recovery runs (a new one or the one already running).
+  function startRecovery(opened) {
+    if (unloading || exiting || blocked) return false;
+    if (recovery) {
+      if (opened) recovery.armed = true;
+      return true;
+    }
+    recovery = { timer: null, deadline: Date.now() + RECOVERY_LIMIT_MS, armed: !!opened, done: false };
+    console.log('[GatewayBridge] Waiting for the server to come back');
+    showRecoveryBox(RECOVERY_MSG);
+    recovery.timer = setTimeout(pollHealth, RECOVERY_POLL_MS);
+    return true;
+  }
+
+  function stopRecovery() {
+    if (!recovery) return;
+    if (recovery.timer) clearTimeout(recovery.timer);
+    recovery.timer = null;
+    recovery.done = true;
+  }
+
+  function cancelRecovery() {
+    stopRecovery();
+    recovery = null;
+    hideRecoveryBox();
+  }
+
+  function pollHealth() {
+    var r = recovery;
+    if (!r || r.done) return;
+    r.timer = null;
+    fetch('/healthz', { cache: 'no-store', redirect: 'manual', credentials: 'same-origin' }).then(function (res) {
+      if (res.type === 'opaqueredirect') return 'login'; // Cloudflare Access session expired
+      if (res.status !== 200) return 'down';             // 503 while shutting down or not ticking
+      return res.json().then(function (body) { return body && body.ok === true ? 'up' : 'down'; });
+    }).catch(function () {
+      return 'down';
+    }).then(function (state) {
+      if (r !== recovery || r.done || unloading) return; // unloading: pageshow resumes it
+      if (state === 'login' && reloadForLogin()) {
+        r.reloading = true;
+        return stopRecovery();
+      }
+      if (state === 'up' && r.armed) {
+        r.reloading = true;
+        stopRecovery();
+        showRecoveryBox('Server is back - reloading...');
+        window.location.reload();
+        return;
+      }
+      if (state === 'down') r.armed = true;
+      if (Date.now() >= r.deadline) {
+        stopRecovery();
+        showRecoveryBox('The server did not come back. Reload the page to try again.');
+        return;
+      }
+      r.timer = setTimeout(pollHealth, RECOVERY_POLL_MS);
+    });
   }
 
   function closeCurrent(code, reason) {
@@ -962,11 +1086,15 @@ window.muInstallAudio = function () {
         return;
       }
       var myGen = gen;
+      var opened = false;
       var sock = new WebSocket(wsUrl());
       sock.binaryType = 'arraybuffer';
       ws = sock;
       sock.onopen = function () {
         if (myGen !== gen) return;
+        opened = true;
+        // The client's own reconnect got through: the page need not reload.
+        if (recovery && !recovery.reloading) cancelRecovery();
         var queued = pendingOut;
         pendingOut = [];
         for (var i = 0; i < queued.length; i++) sock.send(queued[i]);
@@ -983,8 +1111,12 @@ window.muInstallAudio = function () {
         if (Object.prototype.hasOwnProperty.call(TERMINAL_CLOSE, ev.code)) {
           blocked = TERMINAL_CLOSE[ev.code];
           showBlockedOverlay(blocked);
-        } else if (window.muShowToast) {
-          window.muShowToast(ev.reason ? ('Disconnected: ' + ev.reason) : 'Disconnected from the server', 4000);
+        } else {
+          // Not a gateway decision (4xxx): a server restart or a lost connection.
+          var recovering = (ev.code < 4000 || ev.code > 4999) && startRecovery(opened);
+          if (!recovering && window.muShowToast) {
+            window.muShowToast(ev.reason ? ('Disconnected: ' + ev.reason) : 'Disconnected from the server', 4000);
+          }
         }
         if (runtimeReady && Module._mu_net_push_disconnect) Module._mu_net_push_disconnect();
         checkSession(true);
@@ -1071,6 +1203,8 @@ window.muInstallAudio = function () {
 
   window.soloExitGame = function () {
     console.log('[GatewayBridge] Exiting game and reloading...');
+    exiting = true;
+    cancelRecovery();
     var old = closeCurrent(1000, 'Exit');
     var reloaded = false;
     function reload() {
