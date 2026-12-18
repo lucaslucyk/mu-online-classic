@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login125';
+const BUILD_VERSION = window.BUILD_VERSION = 'login126';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -2013,9 +2013,18 @@ window.addEventListener('keydown', function (e) {
 
   // Every callback of one refresh gets the same timestamp, so they all get the
   // same answer: the game and the gamepad poll stay in step.
+  // Diagnostics for the ?stats=1 panel (section 10).
+  var stats = window.muFrameStats = {
+    refreshes: 0, frames: 0, busyMs: 0, worstMs: 0, worstGapMs: 0, cap: cap,
+  };
+  var lastDrawnT = NaN;
+  var now = (typeof performance !== 'undefined' && performance.now)
+    ? function () { return performance.now(); } : function () { return Date.now(); };
+
   function open(t) {
     if (t === frameT) return frameOpen;
     frameT = t;
+    stats.refreshes++;
     var ok = true;
     if (cap) {
       if (t - due > interval) due = t; // first frame, or back from a stall
@@ -2026,6 +2035,9 @@ window.addEventListener('keydown', function (e) {
     if (!ok) return false;
     if (cap) due += interval;
     lastOpenT = t;
+    stats.frames++;
+    if (t - lastDrawnT > stats.worstGapMs) stats.worstGapMs = t - lastDrawnT;
+    lastDrawnT = t;
     if (enterStage === 3) {
       if (!enterHeld) key(false);
       enterStage = enterQueued ? 1 : 0;
@@ -2047,7 +2059,11 @@ window.addEventListener('keydown', function (e) {
       if (!(id in live)) return;
       if (!open(t)) { live[id] = raf.call(window, step); return; }
       delete live[id];
+      var t0 = now();
       cb(t);
+      var spent = now() - t0;
+      stats.busyMs += spent;
+      if (spent > stats.worstMs) stats.worstMs = spent;
     }
     live[id] = raf.call(window, step);
     return id;
@@ -2089,4 +2105,68 @@ window.addEventListener('keydown', function (e) {
   window.addEventListener('keyup', function (e) {
     if (isEnter(e)) enterHeld = false; // the client's own keyup clears its latch
   }, true);
+})();
+
+// ── 10. Performance panel (?stats=1) ────────────────────────────────────────
+// Shows where frame time goes, to tell a slow client from a slow server:
+// drawn frames per second and the screen's refresh rate, time spent inside
+// the game's frame (average and worst), the longest gap between two frames,
+// canvas size and the round trip to the server. ?stats=1 turns it on and is
+// remembered; ?stats=0 turns it off.
+(function () {
+  var on = false;
+  try {
+    var q = new URLSearchParams(location.search || '').get('stats');
+    if (q === '1' || q === '0') localStorage.setItem('muStats', q);
+    on = localStorage.getItem('muStats') === '1';
+  } catch (e) {}
+  if (!on || !document.createElement) return;
+
+  var clock = (typeof performance !== 'undefined' && performance.now)
+    ? function () { return performance.now(); } : function () { return Date.now(); };
+  var box = null;
+  var pingMs = null;
+  var last = { refreshes: 0, frames: 0, busyMs: 0, at: clock() };
+
+  function ping() {
+    if (typeof fetch !== 'function') return;
+    var t0 = clock();
+    fetch('/healthz', { cache: 'no-store' }).then(function () {
+      pingMs = Math.round(clock() - t0);
+    }, function () { pingMs = null; });
+  }
+
+  function render() {
+    var st = window.muFrameStats;
+    if (!st) return;
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'muStats';
+      box.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:9999;padding:4px 8px;' +
+        'font:12px/1.4 monospace;color:#eee;background:rgba(0,0,0,.65);border-radius:4px;' +
+        'pointer-events:none;white-space:pre';
+      document.body.appendChild(box);
+    }
+    var now = clock();
+    var secs = Math.max(0.001, (now - last.at) / 1000);
+    var frames = st.frames - last.frames;
+    var fps = frames / secs;
+    var hz = (st.refreshes - last.refreshes) / secs;
+    var busy = frames ? (st.busyMs - last.busyMs) / frames : 0;
+    var c = document.getElementById('canvas');
+    var dpr = window.devicePixelRatio || 1;
+    box.textContent =
+      'fps ' + fps.toFixed(0) + ' (screen ' + hz.toFixed(0) + ' Hz, cap ' + (st.cap || 'off') + ')\n' +
+      'frame ' + busy.toFixed(1) + ' ms avg, ' + st.worstMs.toFixed(0) + ' ms worst, ' +
+      'longest gap ' + (isFinite(st.worstGapMs) ? st.worstGapMs.toFixed(0) : '-') + ' ms\n' +
+      'canvas ' + (c ? c.width + 'x' + c.height : '-') + ' @' + dpr.toFixed(2) + 'x\n' +
+      'ping ' + (pingMs === null ? '-' : pingMs + ' ms');
+    last = { refreshes: st.refreshes, frames: st.frames, busyMs: st.busyMs, at: now };
+    st.worstMs = 0;
+    st.worstGapMs = 0;
+  }
+
+  setInterval(render, 1000);
+  setInterval(ping, 5000);
+  ping();
 })();

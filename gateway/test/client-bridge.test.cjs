@@ -718,7 +718,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login125$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login126$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);
@@ -1369,7 +1369,7 @@ test('shortcuts: Cmd combinations and hard reload reach the browser; game keys d
 });
 
 // ── Frame cap ───────────────────────────────────────────────────────────────
-function loadFrames({ search = '', saved = null } = {}) {
+function loadFrames({ search = '', saved = null, globals = {} } = {}) {
     const queue = [];
     let rawId = 0;
     const cancelled = new Set();
@@ -1384,6 +1384,7 @@ function loadFrames({ search = '', saved = null } = {}) {
             cancelAnimationFrame: (id) => cancelled.add(id),
             localStorage,
             location: { protocol: 'https:', host: 'mu.example.org', hostname: 'mu.example.org', search },
+            ...globals,
         },
     });
     // One screen refresh at time t: run what was queued before it.
@@ -1540,4 +1541,35 @@ test('enter: works with the cap off, and through muEnterKey for the touch keyboa
     assert.deepEqual(f.keys, [[1, 13, 13]]);
     f.sandbox.muEnterKey(false);
     assert.deepEqual(f.keys, [[1, 13, 13], [0, 13, 0]]);
+});
+
+// ── Performance panel ───────────────────────────────────────────────────────
+test('stats panel: off by default; ?stats=1 shows fps, screen rate, frame time, canvas and ping', async () => {
+    const timers = [];
+    const fakeInterval = (fn) => { timers.push(fn); return timers.length; };
+    assert.equal(loadFrames({ globals: { setInterval: fakeInterval } }).elements.muStats, undefined);
+    assert.equal(timers.length, 0, 'no timers when off');
+
+    let nowMs = 0;
+    const f = loadFrames({
+        search: '?stats=1',
+        globals: {
+            setInterval: fakeInterval,
+            performance: { now: () => nowMs },
+            devicePixelRatio: 2,
+        },
+    });
+    assert.equal(f.store.data.muStats, '1', 'remembered');
+    f.elements.canvas = { width: 2560, height: 1400 };
+    const frames = f.loop();
+    // One second of a 120 Hz screen, capped at 60.
+    for (let i = 0; i < 120; i++) { nowMs = i * (1000 / 120); f.refresh(1000 + nowMs); }
+    nowMs = 1000;
+    await Promise.resolve();
+    timers[0]();
+    const text = f.elements.muStats.textContent;
+    assert.ok(frames.length >= 59 && frames.length <= 61);
+    assert.match(text, /^fps 6\d \(screen 12\d Hz, cap 60\)/);
+    assert.match(text, /canvas 2560x1400 @2\.00x/);
+    assert.match(text, /ping (\d+ ms|-)/);
 });
