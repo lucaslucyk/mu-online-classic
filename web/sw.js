@@ -4,7 +4,7 @@
  * for zero-network browser/PWA launches.
  */
 
-const CACHE_VERSION = 'login124';
+const CACHE_VERSION = 'login125';
 const CACHE_NAME = 'mu-solo-offline-' + CACHE_VERSION;
 
 // Core shell + WASM binaries (~3.5 MB). The large ~220 MB shell_login.data pack

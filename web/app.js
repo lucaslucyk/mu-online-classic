@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login124';
+const BUILD_VERSION = window.BUILD_VERSION = 'login125';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -16,6 +16,8 @@ window.muInstallKeys = function () {
   var held = {};
 
   function send(down, vk, ch) {
+    // Enter goes through section 9, so a frame without a logic step can't drop it.
+    if (vk === 13 && window.muEnterKey) { window.muEnterKey(!!down); return; }
     if (typeof Module !== 'undefined' && Module._mu_key)
       Module._mu_key(down ? 1 : 0, vk | 0, down ? (ch | 0) : 0);
   }
@@ -207,8 +209,16 @@ window.muInstallPad = function () {
   }
 
   function setKey(name, down, vk, ch) {
-    if (down && !latched[name]) { latched[name] = vk; call('_mu_key', [1, vk, ch || 0]); }
-    if (!down && latched[name]) { var vk0 = latched[name]; latched[name] = 0; call('_mu_key', [0, vk0, 0]); }
+    var viaEnter = function (vk1) { return vk1 === 13 && window.muEnterKey; }; // see section 9
+    if (down && !latched[name]) {
+      latched[name] = vk;
+      if (viaEnter(vk)) window.muEnterKey(true); else call('_mu_key', [1, vk, ch || 0]);
+    }
+    if (!down && latched[name]) {
+      var vk0 = latched[name];
+      latched[name] = 0;
+      if (viaEnter(vk0)) window.muEnterKey(false); else call('_mu_key', [0, vk0, 0]);
+    }
   }
 
   function releaseAll() {
@@ -1956,7 +1966,7 @@ window.addEventListener('keydown', function (e) {
   }
 }, true);
 
-// ── 9. Frame cap ────────────────────────────────────────────────────────────
+// ── 9. Frame cap and Enter delivery ─────────────────────────────────────────
 // The client draws one frame per requestAnimationFrame (main loop fps 0).
 // Game logic runs in fixed 40 ms steps, but some effects advance once per drawn
 // frame: wing flaps, blinking notices, the Auto button's click every 6 frames.
@@ -1964,6 +1974,15 @@ window.addEventListener('keydown', function (e) {
 // a 60 Hz one. Hand the page at most `cap` frames a second, averaged, whatever
 // the screen. ?fps=N (20-240) changes the cap and is remembered; ?fps=0
 // removes it.
+//
+// Enter: WndProc sets the "Enter" flag (DAT_055ca038) when the key arrives,
+// UI_InGameMenu reads it inside a 40 ms logic step, and Scene_Dispatch clears
+// it at the end of every drawn frame. A frame without a logic step (most of
+// them above 25 fps) drops it: the Zen box of the vault and the trade read the
+// amount, empty the field and ask again. So the page holds Enter back, draws
+// one frame at least ENTER_GAP ms after the previous one (the frame limiter
+// adds that gap to the logic budget, so the next frame runs a step), and only
+// then hands Enter to the client, right before that next frame.
 (function () {
   var raf = window.requestAnimationFrame;
   var caf = window.cancelAnimationFrame;
@@ -1975,24 +1994,51 @@ window.addEventListener('keydown', function (e) {
     var saved = localStorage.getItem('muMaxFps');
     if (saved !== null && /^\d{1,3}$/.test(saved)) cap = +saved;
   } catch (e) {}
-  if (cap === 0) return;
-  cap = Math.max(20, Math.min(240, cap));
-  var interval = 1000 / cap;
+  if (cap !== 0) cap = Math.max(20, Math.min(240, cap));
+  var interval = cap ? 1000 / cap : 0;
   // Frames a bit early still count (timestamp jitter); a whole 120/144 Hz
   // refresh early (7-8 ms) does not.
   var slack = Math.min(2.5, interval / 4);
-  var due = 0, frameT = NaN, frameOpen = true;
+  // Over 40 ms with room for the time spent inside each frame.
+  var ENTER_GAP = 52;
+  var due = 0, frameT = NaN, frameOpen = true, lastOpenT = -Infinity;
+  // Enter: 0 idle, 1 waiting for the long frame, 2 hand it over before the
+  // next frame, 3 handed over: release it before the one after if it is up.
+  var enterStage = 0, enterQueued = 0, enterHeld = false;
+
+  function key(down) {
+    var M = window.Module;
+    if (M && M._mu_key) M._mu_key(down ? 1 : 0, 13, down ? 13 : 0);
+  }
+
   // Every callback of one refresh gets the same timestamp, so they all get the
   // same answer: the game and the gamepad poll stay in step.
   function open(t) {
-    if (t !== frameT) {
-      frameT = t;
+    if (t === frameT) return frameOpen;
+    frameT = t;
+    var ok = true;
+    if (cap) {
       if (t - due > interval) due = t; // first frame, or back from a stall
-      frameOpen = t >= due - slack;
-      if (frameOpen) due += interval;
+      ok = t >= due - slack;
     }
-    return frameOpen;
+    if (ok && enterStage === 1 && t - lastOpenT < ENTER_GAP) ok = false;
+    frameOpen = ok;
+    if (!ok) return false;
+    if (cap) due += interval;
+    lastOpenT = t;
+    if (enterStage === 3) {
+      if (!enterHeld) key(false);
+      enterStage = enterQueued ? 1 : 0;
+    } else if (enterStage === 2) {
+      enterQueued--;
+      key(true);
+      enterStage = 3;
+    } else if (enterStage === 1) {
+      enterStage = 2;
+    }
+    return true;
   }
+
   var nextId = 0;
   var live = {};
   window.requestAnimationFrame = function (cb) {
@@ -2011,5 +2057,36 @@ window.addEventListener('keydown', function (e) {
     if (typeof caf === 'function') caf.call(window, live[id]);
     delete live[id];
   };
-  window.muFrameCap = cap;
+  if (cap) window.muFrameCap = cap;
+
+  // Enter from the keyboard, the touch keyboard or the gamepad.
+  window.muEnterKey = function (down) {
+    if (down) {
+      enterHeld = true;
+      enterQueued++;
+      if (enterStage === 0) enterStage = 1;
+    } else {
+      enterHeld = false;
+      if (enterStage === 0) key(false);
+    }
+  };
+
+  function isEnter(e) {
+    return e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.keyCode === 13;
+  }
+  function forGame(e) {
+    var M = window.Module;
+    if (!M || !M._mu_key) return false;
+    var t = e.target;
+    return !(t && t.closest && t.closest('input, textarea, select, button, a, [contenteditable]'));
+  }
+  window.addEventListener('keydown', function (e) {
+    if (!isEnter(e) || e.ctrlKey || e.metaKey || e.altKey || !forGame(e)) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    if (!e.repeat) window.muEnterKey(true);
+  }, true);
+  window.addEventListener('keyup', function (e) {
+    if (isEnter(e)) enterHeld = false; // the client's own keyup clears its latch
+  }, true);
 })();

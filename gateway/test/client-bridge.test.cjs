@@ -718,7 +718,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login124$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login125$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);
@@ -1458,4 +1458,86 @@ test('frame cap: cancelAnimationFrame stops a waiting callback; a stall restarts
     const before = frames.length;
     f.refresh(60000); // tab came back after a minute
     assert.equal(frames.length, before + 1, 'first frame after the stall is drawn');
+});
+
+// ── Enter delivery ──────────────────────────────────────────────────────────
+function loadEnter(opts) {
+    const f = loadFrames(opts);
+    const keys = [];
+    f.sandbox.Module._mu_key = (...a) => keys.push(a);
+    const fire = (type, ev) => {
+        const e = { key: 'Enter', code: 'Enter', keyCode: 13, ctrlKey: false, metaKey: false, altKey: false, repeat: false,
+            target: { closest: () => null }, stopped: false, prevented: false,
+            stopImmediatePropagation() { this.stopped = true; }, preventDefault() { this.prevented = true; }, ...ev };
+        for (const l of (f.winListeners[type] || []).filter((x) => x.capture)) {
+            l.fn(e);
+            if (e.stopped) break;
+        }
+        return e;
+    };
+    // The game loop: records, for each drawn frame, its time and the gap since
+    // the previous one (what the client's frame limiter adds to the logic budget).
+    const drawn = [];
+    const tick = (t) => { drawn.push({ t, keysBefore: keys.length }); f.sandbox.requestAnimationFrame(tick); };
+    f.sandbox.requestAnimationFrame(tick);
+    return { ...f, keys, fire, drawn };
+}
+
+test('enter: held back until a frame follows a gap over 40 ms, then handed over and released', () => {
+    const f = loadEnter();
+    let t = 1000;
+    const step = (n) => { for (let i = 0; i < n; i++) { t += 1000 / 60; f.refresh(t); } };
+    step(10);
+    const e = f.fire('keydown', {});
+    assert.equal(e.stopped, true, 'the client never sees the raw Enter');
+    assert.equal(e.prevented, true);
+    assert.equal(f.keys.length, 0);
+    f.fire('keyup', {});
+    step(10);
+    assert.deepEqual(f.keys, [[1, 13, 13], [0, 13, 0]]);
+    // The Enter goes in right before the frame after one drawn after a long gap.
+    const idx = f.drawn.findIndex((d, i) => i + 1 < f.drawn.length && f.drawn[i + 1].keysBefore === 1);
+    assert.ok(idx > 0, 'Enter handed over between two frames');
+    const gap = f.drawn[idx].t - f.drawn[idx - 1].t;
+    assert.ok(gap >= 52, `long frame gap ${gap}`);
+});
+
+test('enter: still held when released late; repeats ignored; two presses give two Enters', () => {
+    const f = loadEnter();
+    let t = 1000;
+    const step = (n) => { for (let i = 0; i < n; i++) { t += 1000 / 120; f.refresh(t); } };
+    step(4);
+    f.fire('keydown', {});
+    f.fire('keydown', { repeat: true });
+    step(20);
+    assert.deepEqual(f.keys, [[1, 13, 13]], 'latched while the key is down');
+    f.fire('keyup', {});
+    assert.deepEqual(f.keys, [[1, 13, 13]], 'the client clears its own latch on keyup');
+
+    f.keys.length = 0;
+    f.fire('keydown', {}); f.fire('keyup', {});
+    f.fire('keydown', {}); f.fire('keyup', {});
+    step(40);
+    assert.deepEqual(f.keys, [[1, 13, 13], [0, 13, 0], [1, 13, 13], [0, 13, 0]]);
+});
+
+test('enter: modifiers, HTML controls and a missing module are left to the page', () => {
+    const f = loadEnter();
+    assert.equal(f.fire('keydown', { metaKey: true }).stopped, true, 'Cmd+Enter goes to the browser (section 8)');
+    assert.equal(f.keys.length, 0);
+    assert.equal(f.fire('keydown', { altKey: true }).stopped, false);
+    assert.equal(f.fire('keydown', { target: { closest: () => ({}) } }).stopped, false);
+    delete f.sandbox.Module._mu_key;
+    assert.equal(f.fire('keydown', {}).stopped, false);
+    assert.equal(f.fire('keydown', { key: 'a', code: 'KeyA', keyCode: 65 }).stopped, false);
+});
+
+test('enter: works with the cap off, and through muEnterKey for the touch keyboard', () => {
+    const f = loadEnter({ search: '?fps=0' });
+    let t = 1000;
+    f.sandbox.muEnterKey(true);
+    for (let i = 0; i < 20; i++) { t += 1000 / 120; f.refresh(t); }
+    assert.deepEqual(f.keys, [[1, 13, 13]]);
+    f.sandbox.muEnterKey(false);
+    assert.deepEqual(f.keys, [[1, 13, 13], [0, 13, 0]]);
 });
