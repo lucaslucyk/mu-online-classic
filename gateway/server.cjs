@@ -50,6 +50,9 @@ function loadConfig() {
         saveDir: path.resolve(process.env.MU_SAVE_DIR || path.join(GATEWAY_DIR, 'saves')),
         logDir: path.resolve(process.env.MU_LOG_DIR || path.join(GATEWAY_DIR, 'logs')),
         difficulty: envInt('MU_DIFFICULTY', 0, 0, 5),
+        // 0: the difficulty preset's experience rate. Else replaces it (normal
+        // and Blood Castle / Devil Square); drops, monsters, resets stay.
+        expRate: envInt('MU_EXP_RATE', 0, 0, 100000),
         allowRegister: envBool('MU_ALLOW_REGISTER', true),
         maxPlayers: envInt('MU_MAX_PLAYERS', 20, 1, 100), // StartUp.dat allows 100 users
         // WebSocket ping + text keepalive period. Undocumented: only the e2e tests
@@ -389,6 +392,7 @@ async function main() {
         saveDir: cfg.saveDir,
         logDir: cfg.logDir,
         difficulty: cfg.difficulty,
+        expRate: cfg.expRate,
         log,
         onFatal: fatal,
     });

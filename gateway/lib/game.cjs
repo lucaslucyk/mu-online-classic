@@ -57,7 +57,7 @@ function serverIp(ip) {
 }
 
 class Game {
-    // opts: { distDir, dataDir, saveDir, logDir, difficulty, log, onFatal }
+    // opts: { distDir, dataDir, saveDir, logDir, difficulty, expRate, log, onFatal }
     constructor(opts) {
         this.opts = opts;
         this.log = opts.log || console.log;
@@ -74,7 +74,7 @@ class Game {
     }
 
     async start() {
-        const { distDir, dataDir, saveDir, logDir, difficulty } = this.opts;
+        const { distDir, dataDir, saveDir, logDir, difficulty, expRate = 0 } = this.opts;
         const jsFile = path.join(distDir, 'muserver-node.js');
         if (!fs.existsSync(jsFile) || !fs.existsSync(path.join(distDir, 'muserver-node.wasm'))) {
             throw new Error(`${jsFile} or its .wasm is missing: run gateway/build-server.sh`);
@@ -118,9 +118,10 @@ class Game {
         }, 'vi'));
 
         this._call(() => M._SoloServer_SetDifficulty(difficulty));
+        if (expRate > 0) this._call(() => M._SoloServer_SetExpRate(expRate));
         const ok = this._call(() => M.ccall('SoloServer_Init', 'number', ['string', 'string'], ['/Data', '/saves']));
         if (ok !== 1) throw new Error('SoloServer_Init failed');
-        this.log(`[game] GameServer ready: difficulty ${M._SoloServer_GetDifficulty()}, ${M._SoloServer_GetMonsterCount()} monsters`);
+        this.log(`[game] GameServer ready: difficulty ${M._SoloServer_GetDifficulty()}, experience ${M._SoloServer_GetExpRate()}x, ${M._SoloServer_GetMonsterCount()} monsters`);
     }
 
     // Runs one module call, then delivers what its callbacks queued.

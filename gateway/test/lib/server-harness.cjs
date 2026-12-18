@@ -7,7 +7,7 @@ const proto = require('./mu-protocol.cjs');
 
 const DIST_DIR = path.resolve(__dirname, '..', '..', 'dist');
 
-async function startServer({ dataDir, saveDir, logDir, difficulty = 0, quiet = true }) {
+async function startServer({ dataDir, saveDir, logDir, difficulty = 0, expRate = 0, quiet = true }) {
     const createMuServerNode = require(path.join(DIST_DIR, 'muserver-node.js'));
     const output = [];
     const M = await createMuServerNode({
@@ -37,6 +37,7 @@ async function startServer({ dataDir, saveDir, logDir, difficulty = 0, quiet = t
     M._SoloServer_SetSaveCallback(M.addFunction(() => { srv.saves++; }, 'v'));
 
     M._SoloServer_SetDifficulty(difficulty);
+    if (expRate) M._SoloServer_SetExpRate(expRate);
     srv.initResult = M.ccall('SoloServer_Init', 'number', ['string', 'string'], ['/Data', '/saves']);
 
     srv.connect = (ip = '127.0.0.1') => M.ccall('SoloServer_ConnectPlayer', 'number', ['string'], [ip]);

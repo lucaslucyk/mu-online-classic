@@ -7,6 +7,7 @@
 #include "Log.h"
 
 static SOLO_DIFFICULTY_MODE g_CurrentMode = SOLO_DIFFICULTY_EASY;
+static int g_ExpRateOverride = 0;
 
 SOLO_DIFFICULTY_CONFIG g_SoloDifficulty = {
 	300,   // expRate (300x)
@@ -102,6 +103,18 @@ static const SOLO_DIFFICULTY_CONFIG kDifficultyPresets[6] = {
 	}
 };
 
+// The preset of `mode`, with the experience override applied.
+static SOLO_DIFFICULTY_CONFIG SoloDifficulty_Preset(SOLO_DIFFICULTY_MODE mode)
+{
+	SOLO_DIFFICULTY_CONFIG config = kDifficultyPresets[mode];
+	if (g_ExpRateOverride > 0)
+	{
+		config.expRate = g_ExpRateOverride;
+		config.eventExpRate = g_ExpRateOverride;
+	}
+	return config;
+}
+
 void SoloDifficulty_Apply(SOLO_DIFFICULTY_MODE mode)
 {
 	if (mode < SOLO_DIFFICULTY_EASY || mode > SOLO_DIFFICULTY_HARD_FUN)
@@ -110,7 +123,7 @@ void SoloDifficulty_Apply(SOLO_DIFFICULTY_MODE mode)
 	}
 
 	g_CurrentMode = mode;
-	g_SoloDifficulty = kDifficultyPresets[mode];
+	g_SoloDifficulty = SoloDifficulty_Preset(mode);
 
 	// Apply to ServerInfo rates
 	for (int i = 0; i < MAX_ACCOUNT_LEVEL; ++i)
@@ -151,7 +164,12 @@ void SoloDifficulty_SetMode(SOLO_DIFFICULTY_MODE mode)
 	}
 
 	g_CurrentMode = mode;
-	g_SoloDifficulty = kDifficultyPresets[mode];
+	g_SoloDifficulty = SoloDifficulty_Preset(mode);
+}
+
+void SoloDifficulty_SetExpRateOverride(int rate)
+{
+	g_ExpRateOverride = rate > 0 ? rate : 0;
 }
 
 SOLO_DIFFICULTY_CONFIG SoloDifficulty_Get()

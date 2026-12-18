@@ -31,6 +31,9 @@ extern SOLO_DIFFICULTY_CONFIG g_SoloDifficulty;
 void SoloDifficulty_Apply(SOLO_DIFFICULTY_MODE mode);
 // Select the mode without touching game state (applied later by SoloServer_Init).
 void SoloDifficulty_SetMode(SOLO_DIFFICULTY_MODE mode);
+// Experience rate (normal and Blood Castle / Devil Square) that replaces the
+// preset's from the next SetMode/Apply on. 0 keeps the preset's rate.
+void SoloDifficulty_SetExpRateOverride(int rate);
 SOLO_DIFFICULTY_CONFIG SoloDifficulty_Get();
 SOLO_DIFFICULTY_MODE SoloDifficulty_GetMode();
 const char* SoloDifficulty_GetName(SOLO_DIFFICULTY_MODE mode);

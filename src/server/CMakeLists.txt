@@ -70,7 +70,7 @@ if (EMSCRIPTEN)
         "-sMODULARIZE=1"
         "-sEXPORT_NAME=createMuServerNode"
         "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','FS','NODEFS','addFunction','removeFunction','setValue','getValue','UTF8ToString','stringToUTF8','HEAPU8']"
-        "-sEXPORTED_FUNCTIONS=['_malloc','_free','_SoloServer_Init','_SoloServer_Tick','_SoloServer_ConnectPlayer','_SoloServer_DisconnectPlayer','_SoloServer_ReceiveClientPacketFor','_SoloServer_SetSendCallbackEx','_SoloServer_SetDisconnectCallback','_SoloServer_SetSessionAccount','_SoloServer_SetSaveCallback','_SoloServer_SaveAll','_SoloServer_GetPlayerCount','_SoloServer_GetMonsterCount','_SoloServer_SetDifficulty','_SoloServer_GetDifficulty']"
+        "-sEXPORTED_FUNCTIONS=['_malloc','_free','_SoloServer_Init','_SoloServer_Tick','_SoloServer_ConnectPlayer','_SoloServer_DisconnectPlayer','_SoloServer_ReceiveClientPacketFor','_SoloServer_SetSendCallbackEx','_SoloServer_SetDisconnectCallback','_SoloServer_SetSessionAccount','_SoloServer_SetSaveCallback','_SoloServer_SaveAll','_SoloServer_GetPlayerCount','_SoloServer_GetMonsterCount','_SoloServer_SetDifficulty','_SoloServer_GetDifficulty','_SoloServer_SetExpRate','_SoloServer_GetExpRate']"
         "-sALLOW_TABLE_GROWTH=1"
     )
 endif()

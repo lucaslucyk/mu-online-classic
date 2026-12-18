@@ -34,6 +34,7 @@ services:
       - ./data:/data         # saves/ (characters, accounts, GameMaster.txt) and logs/; owned by uid 1000
     environment:
       MU_DIFFICULTY: ${MU_DIFFICULTY:-0}
+      MU_EXP_RATE: ${MU_EXP_RATE:-0}
       MU_ALLOW_REGISTER: ${MU_ALLOW_REGISTER:-true}
       MU_MAX_PLAYERS: ${MU_MAX_PLAYERS:-20}
       MU_LOG_DAYS: ${MU_LOG_DAYS:-14}

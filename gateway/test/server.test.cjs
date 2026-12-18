@@ -116,6 +116,7 @@ test('multiplayer server (node build)', async (t) => {
         assert.equal(srv.M._SoloServer_GetDifficulty(), 1);
         srv.M._SoloServer_SetDifficulty(2);
         assert.equal(srv.M._SoloServer_GetDifficulty(), 1, 'SetDifficulty after Init must be refused');
+        assert.equal(srv.M._SoloServer_GetExpRate(), 100, 'Medium preset experience');
     });
 
     await t.test('two players get distinct indices and their own greeting', () => {
@@ -297,8 +298,13 @@ test('multiplayer server (node build)', async (t) => {
         raw.writeUInt32LE(7, charSize - 8);
         fs.writeFileSync(charPath, raw);
 
-        const srv2 = await startServer({ dataDir, saveDir, logDir, difficulty: 1 });
+        const srv2 = await startServer({ dataDir, saveDir, logDir, difficulty: 1, expRate: 300 });
         assert.equal(srv2.initResult, 1);
+        // MU_EXP_RATE: experience replaced, the realm (drops, monsters, resets) kept.
+        assert.equal(srv2.M._SoloServer_GetDifficulty(), 1);
+        assert.equal(srv2.M._SoloServer_GetExpRate(), 300);
+        srv2.M._SoloServer_SetExpRate(50);
+        assert.equal(srv2.M._SoloServer_GetExpRate(), 300, 'SetExpRate after Init must be refused');
         const A2 = srv2.connect('10.0.0.1');
         assert.equal(login(srv2, A2, 'alice'), LOGIN_OK);
         const list = characterList(srv2, A2);

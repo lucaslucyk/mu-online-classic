@@ -156,6 +156,7 @@ test('gateway end to end', async (t) => {
         MU_SAVE_DIR: path.join(tmp, 'saves'),
         MU_LOG_DIR: path.join(tmp, 'logs'),
         MU_DIFFICULTY: '1',
+        MU_EXP_RATE: '300',
     };
     fs.cpSync(path.join(proto.REPO_DIR, 'src', 'server', 'Data'), env.MU_DATA_DIR, { recursive: true });
     let gw = startGateway(env);
@@ -173,6 +174,7 @@ test('gateway end to end', async (t) => {
         assert.deepEqual(JSON.parse(h.body), { ok: true });
         assert.match(h.headers['cache-control'], /no-store/);
         assert.equal((await request(port, 'HEAD', '/healthz')).status, 200);
+        assert.match(gw.output, /GameServer ready: difficulty 1, experience 300x, \d+ monsters/);
         assert.equal((await request(port, 'POST', '/healthz')).status, 405);
     });
 

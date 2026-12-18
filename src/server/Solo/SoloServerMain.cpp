@@ -471,6 +471,27 @@ SOLO_API int SoloServer_GetDifficulty()
 	return (int)SoloDifficulty_GetMode();
 }
 
+SOLO_API void SoloServer_SetExpRate(int rate)
+{
+#if SOLO_MULTIPLAYER
+	if (g_SoloServerInitialized)
+	{
+		LogAdd(LOG_RED, "[SoloServer] SetExpRate(%d) refused: rates are fixed once the server is initialized", rate);
+		return;
+	}
+	SoloDifficulty_SetExpRateOverride(rate);
+	SoloDifficulty_SetMode(SoloDifficulty_GetMode());
+#else
+	SoloDifficulty_SetExpRateOverride(rate);
+	SoloDifficulty_Apply(SoloDifficulty_GetMode());
+#endif
+}
+
+SOLO_API int SoloServer_GetExpRate()
+{
+	return SoloDifficulty_Get().expRate;
+}
+
 #if SOLO_MULTIPLAYER
 SOLO_API int SoloServer_SetSessionAccount(int aIndex, const char* account)
 {

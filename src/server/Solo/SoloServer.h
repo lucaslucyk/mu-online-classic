@@ -56,6 +56,11 @@ SOLO_API int  SoloServer_SaveAll();
 SOLO_API void SoloServer_SetDifficulty(int mode);
 SOLO_API int  SoloServer_GetDifficulty();
 
+// Experience rate (normal and event) that replaces the difficulty preset's;
+// 0 keeps the preset's. Multiplayer: only before Init, like the difficulty.
+SOLO_API void SoloServer_SetExpRate(int rate);
+SOLO_API int  SoloServer_GetExpRate();
+
 #if SOLO_MULTIPLAYER
 // Bind the authenticated account of a connected, not yet logged in session.
 // The login packet's account is ignored; this account is used instead.
