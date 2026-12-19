@@ -616,6 +616,97 @@ test('Administrator-only /setlevel and /setstats (node build)', async (t) => {
     srv.disconnect(C);
 });
 
+test('a Horn of Uniria collects the zen on the ground near its owner (node build)', async (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-uniria-'));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const dataDir = path.join(tmp, 'Data');
+    const saveDir = path.join(tmp, 'saves');
+    const logDir = path.join(tmp, 'logs');
+    fs.cpSync(path.join(proto.REPO_DIR, 'src', 'server', 'Data'), dataDir, { recursive: true });
+    fs.mkdirSync(saveDir);
+    fs.mkdirSync(logDir);
+    fs.writeFileSync(path.join(saveDir, 'GameMaster.txt'),
+        '//Account\tName\tLevel\n"alice"\t"AdminA"\t2\n"carol"\t"GmCarol"\t2\nend\n');
+    // A Box of Luck always drops its 20000 zen (its item section removed).
+    const bag = path.join(dataDir, 'EventItemBag', '000 - Box of Luck.txt');
+    const text = fs.readFileSync(bag, 'latin1');
+    const itemRow = /^0\s+4\s+5000\s+0\s+0\s+1\s+1\s+1\s+1\s*$/m;
+    assert.match(text, itemRow);
+    assert.match(text, /^0\s+99\s+5000\s+20000\s/m);
+    fs.writeFileSync(bag, text.replace(itemRow, ''), 'latin1');
+
+    const srv = await startServer({ dataDir, saveDir, logDir, difficulty: 1 });
+    assert.equal(srv.initResult, 1);
+
+    // Returns { index, x, y } from the F3 03 character info (X, Y after the header).
+    function enterWorld(ip, account, name) {
+        const index = srv.connect(ip);
+        assert.equal(login(srv, index, account), LOGIN_OK);
+        characterList(srv, index);
+        assert.equal(createCharacter(srv, index, name), 1);
+        const from = srv.frames.length;
+        assert.equal(srv.sendC1(index, proto.characterSelect(name)), 1);
+        const info = srv.find(index, 0xF3, 0x03, from);
+        assert.equal(info.length, 1, `F3 03 character info for ${name}`);
+        return { index, x: info[0].payload[4], y: info[0].payload[5] };
+    }
+    // The money of every C3 22 FE (zen update) sent to index after `from`.
+    const moneyUpdates = (index, from) => srv.framesFor(index, from)
+        .filter((d) => d && d.head === 0x22 && d.sub === 0xFE)
+        .map((d) => Buffer.from(d.payload).readUInt32BE(4));
+    const tickSeconds = (s) => { for (let i = 0; i < s * 10; i++) srv.tick(100); };
+    // Inventory slot of the item a /make just created (the save lists the slots in use).
+    function make(index, name, args, charFile) {
+        const before = fs.existsSync(charFile) ? savedItemSlots(charFile) : [];
+        assert.equal(srv.sendC1(index, proto.chat(name, `/make ${args}`)), 1);
+        srv.M._SoloServer_SaveAll();
+        const added = savedItemSlots(charFile).filter((s) => !before.includes(s));
+        assert.equal(added.length, 1, `/make ${args} adds one item`);
+        return added[0];
+    }
+
+    const A = enterWorld('10.0.0.1', 'alice', 'AdminA');
+    const C = enterWorld('10.0.0.3', 'carol', 'GmCarol');
+    tickSeconds(3); // both reach OBJECT_PLAYING (state timer)
+    assert.equal(srv.sendC1(A.index, proto.chat('AdminA', '/setlevel 50')), 1);
+    const uniria = make(A.index, 'AdminA', '13 2 0 0 0 0 0', path.join(saveDir, 'char_AdminA.dat'));
+    const box = make(C.index, 'GmCarol', '14 11 0 0 0 0 0', path.join(saveDir, 'char_GmCarol.dat'));
+    const box2 = make(C.index, 'GmCarol', '14 11 0 0 0 0 0', path.join(saveDir, 'char_GmCarol.dat'));
+
+    // Carol (no Uniria) opens a Box of Luck next to Alice: its zen lies on the ground.
+    let from = srv.frames.length;
+    assert.equal(srv.sendC1(C.index, Uint8Array.of(0xC1, 6, 0x23, A.x, A.y, box)), 1);
+    const dropped = srv.find(C.index, 0x23, 1, from);
+    assert.equal(dropped.length, 1, 'the box is dropped and opened');
+    tickSeconds(3);
+    assert.deepEqual(moneyUpdates(A.index, from), [], 'without a Uniria the zen stays on the ground');
+    assert.deepEqual(moneyUpdates(C.index, from), [], 'nobody else collects it');
+
+    // Alice equips the Uniria: the zen near her is hers within the next second pass.
+    const move = new Uint8Array(14); move[0] = 0xC1; move[1] = 14; move[2] = 0x24;
+    move[3] = 0; move[4] = uniria; move[12] = 0; move[13] = 8; // inventory slot -> helper slot 8
+    from = srv.frames.length;
+    assert.equal(srv.sendC1(A.index, move), 1);
+    const moved = srv.framesFor(A.index, from).filter((d) => d && d.head === 0x24);
+    assert.ok(moved.length >= 1 && moved[0].payload[3] !== 0xFF, 'the Uniria is equipped');
+    tickSeconds(3);
+    const first = moneyUpdates(A.index, from);
+    assert.equal(first.length, 1, 'the Uniria collects the box zen once');
+    assert.ok(first[0] >= 20000, `Alice has the 20000 zen (${first[0]})`);
+    assert.deepEqual(moneyUpdates(C.index, from), []);
+
+    // With the Uniria on, the next box's zen is collected too: exactly its 20000.
+    from = srv.frames.length;
+    assert.equal(srv.sendC1(C.index, Uint8Array.of(0xC1, 6, 0x23, A.x, A.y, box2)), 1);
+    assert.equal(srv.find(C.index, 0x23, 1, from).length, 1, 'the second box is dropped and opened');
+    tickSeconds(2);
+    assert.deepEqual(moneyUpdates(A.index, from), [first[0] + 20000]);
+    assert.deepEqual(moneyUpdates(C.index, from), []);
+
+    srv.disconnect(A.index);
+    srv.disconnect(C.index);
+});
+
 test('a chat flood cannot grow a daily log file past its cap', async (t) => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-logcap-'));
     t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

@@ -3,6 +3,7 @@
 #include "ItemManager.h"
 #include "JsonLite.h"
 #include "Map.h"
+#include "Protocol.h"
 #include "Util.h"
 #include <algorithm>
 #include <filesystem>
@@ -262,7 +263,7 @@ const CUSTOM_PET_INFO* CCustomPet::GetInfo(int item) const
 
 void CCustomPet::MainProc(LPOBJ lpObj)
 {
-	if (this->m_Info.empty() || lpObj->Type != OBJECT_USER || lpObj->DieRegen != 0)
+	if (lpObj->Type != OBJECT_USER || lpObj->DieRegen != 0)
 	{
 		return;
 	}
@@ -270,6 +271,18 @@ void CCustomPet::MainProc(LPOBJ lpObj)
 	CItem* lpPet = &lpObj->Inventory[8];
 
 	if (lpPet->IsItem() == 0 || lpPet->m_IsValidItem == 0)
+	{
+		return;
+	}
+
+	if (gItemManager.GetBehavior(lpPet->m_Index) == GET_ITEM(13, 2) && lpPet->m_Durability > 0) // Uniria
+	{
+		this->UniriaPickupMoney(lpObj);
+
+		return;
+	}
+
+	if (this->m_Info.empty())
 	{
 		return;
 	}
@@ -410,4 +423,44 @@ void CCustomPet::PickupMoney(LPOBJ lpObj, const CUSTOM_PET_PICKUP& pickup)
 	pMsg.ItemInfo[3] = SET_NUMBERLB(SET_NUMBERLW(lpObj->Money));
 
 	DataSend(lpObj->Index, (BYTE*)&pMsg, pMsg.header.size);
+}
+
+// Horn of Uniria: all the zen within UNIRIA_PICKUP_RANGE squares that the
+// player may pick up (their own, a party member's, or nobody's), at once and
+// without the custom pets' flight delay: the client draws no collecting pet.
+// Zen that would pass MAX_MONEY stays on the ground.
+void CCustomPet::UniriaPickupMoney(LPOBJ lpObj)
+{
+	if (MAP_RANGE(lpObj->Map) == 0 || lpObj->Interface.use != 0 || lpObj->Transaction == 1)
+	{
+		return;
+	}
+
+	bool taken = false;
+
+	for (int n = 0; n < MAX_MAP_ITEM; n++)
+	{
+		if (!this->CanTakeMoney(lpObj, n, UNIRIA_PICKUP_RANGE))
+		{
+			continue;
+		}
+
+		CMapItem* lpItem = &gMap[lpObj->Map].m_Item[n];
+
+		if (gObjCheckMaxMoney(lpObj->Index, lpItem->m_BuyMoney) == 0)
+		{
+			continue;
+		}
+
+		gMap[lpObj->Map].ItemGive(lpObj->Index, n);
+
+		lpObj->Money += lpItem->m_BuyMoney;
+
+		taken = true;
+	}
+
+	if (taken)
+	{
+		GCMoneySend(lpObj->Index, lpObj->Money);
+	}
 }

@@ -340,8 +340,11 @@ These are in the shared GameServer code and data, so the solo build has them too
     of Invisibility or Devil's Invitation.
 - Horn of Uniria: a player with it equipped gets the zen of the monsters they
   kill straight into the inventory (`gObjMonsterPetPickUpMoney` in
-  `src/server/GameServer/Monster.cpp`). Zen that would pass the zen limit still
-  drops to the ground.
+  `src/server/GameServer/Monster.cpp`), and every second collects the zen on
+  the ground within 5 squares that they may pick up: a party member's kill,
+  anybody's zen (`UNIRIA_PICKUP_RANGE`, `CCustomPet::UniriaPickupMoney`). Not
+  while a window or trade is open. Zen that would pass the zen limit stays on
+  the ground.
 
 ## Known limits
 

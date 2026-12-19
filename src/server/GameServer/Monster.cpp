@@ -31,7 +31,9 @@
 
 // A player with a Horn of Uniria equipped collects the zen of the monsters
 // they kill (on the same map) instead of it dropping to the ground. Returns 0
-// when the zen should drop: no Uniria, or the zen would pass MAX_MONEY.
+// when the zen should drop: no Uniria, a window or trade open, or the zen
+// would pass MAX_MONEY. Zen on the ground near them is collected by
+// CCustomPet::UniriaPickupMoney (party kills, zen dropped while busy).
 static bool gObjMonsterPetPickUpMoney(LPOBJ lpObj, LPOBJ lpTarget, int money)
 {
 	if (lpTarget->Type != OBJECT_USER || gObjIsConnectedGP(lpTarget->Index) == 0 || lpTarget->DieRegen != 0 || lpTarget->Map != lpObj->Map)
@@ -39,7 +41,12 @@ static bool gObjMonsterPetPickUpMoney(LPOBJ lpObj, LPOBJ lpTarget, int money)
 		return 0;
 	}
 
-	if (lpTarget->Inventory[8].IsItem() == 0 || lpTarget->Inventory[8].m_Durability <= 0 || gItemManager.GetBehavior(lpTarget->Inventory[8].m_Index) != GET_ITEM(13, 2)) // Uniria
+	if (lpTarget->Interface.use != 0 || lpTarget->Transaction == 1)
+	{
+		return 0;
+	}
+
+	if (lpTarget->Inventory[8].IsItem() == 0 || lpTarget->Inventory[8].m_IsValidItem == 0 || lpTarget->Inventory[8].m_Durability <= 0 || gItemManager.GetBehavior(lpTarget->Inventory[8].m_Index) != GET_ITEM(13, 2)) // Uniria
 	{
 		return 0;
 	}

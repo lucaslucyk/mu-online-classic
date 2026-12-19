@@ -8,6 +8,10 @@
 // ejecuta sus habilidades (levantar zen, etc.), que son las que tienen
 // consecuencias de juego.
 
+// Horn of Uniria (13,2): every second it collects the zen within this many
+// squares of its owner that the owner may pick up (CCustomPet::UniriaPickupMoney).
+#define UNIRIA_PICKUP_RANGE 5
+
 struct CUSTOM_PET_PICKUP
 {
 	bool Enabled;
@@ -41,6 +45,8 @@ public:
 private:
 
 	void PickupMoney(LPOBJ lpObj, const CUSTOM_PET_PICKUP& pickup);
+
+	void UniriaPickupMoney(LPOBJ lpObj);
 
 	bool CanTakeMoney(LPOBJ lpObj, int index, int range) const;
 
