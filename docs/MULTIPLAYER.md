@@ -328,6 +328,21 @@ download the 220 MB pack from the Pi again. `"cache"` also does not reliably
 remove the old worker's Cache Storage; `"storage"` would, but it also wipes the
 solo saves kept in IndexedDB.
 
+## Gameplay changes from upstream
+
+These are in the shared GameServer code and data, so the solo build has them too.
+
+- Classic shops (`src/server/Data/Shop`; the FUN realms use `ShopFun`):
+  - Caren the Barmaid (Devias, file `006`) also sells the Dragon (Dark Knight)
+    and Guardian (Elf) sets.
+  - Lumen the Barmaid (Lorencia, file `001`) no longer sells Box of Luck, Star
+    of Sacred Birth, Heart of Love, Silver and Gold Medal, Box of Heaven, Cloak
+    of Invisibility or Devil's Invitation.
+- Horn of Uniria: a player with it equipped gets the zen of the monsters they
+  kill straight into the inventory (`gObjMonsterPetPickUpMoney` in
+  `src/server/GameServer/Monster.cpp`). Zen that would pass the zen limit still
+  drops to the ground.
+
 ## Known limits
 
 - The client's server list and the "Server Realm" tab show only the realm set

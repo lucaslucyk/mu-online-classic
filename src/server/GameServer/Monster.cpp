@@ -29,6 +29,33 @@
 #include "Viewport.h"
 #include "SoloDifficulty.h"
 
+// A player with a Horn of Uniria equipped collects the zen of the monsters
+// they kill (on the same map) instead of it dropping to the ground. Returns 0
+// when the zen should drop: no Uniria, or the zen would pass MAX_MONEY.
+static bool gObjMonsterPetPickUpMoney(LPOBJ lpObj, LPOBJ lpTarget, int money)
+{
+	if (lpTarget->Type != OBJECT_USER || gObjIsConnectedGP(lpTarget->Index) == 0 || lpTarget->DieRegen != 0 || lpTarget->Map != lpObj->Map)
+	{
+		return 0;
+	}
+
+	if (lpTarget->Inventory[8].IsItem() == 0 || lpTarget->Inventory[8].m_Durability <= 0 || gItemManager.GetBehavior(lpTarget->Inventory[8].m_Index) != GET_ITEM(13, 2)) // Uniria
+	{
+		return 0;
+	}
+
+	if (gObjCheckMaxMoney(lpTarget->Index, money) == 0)
+	{
+		return 0;
+	}
+
+	lpTarget->Money += money;
+
+	GCMoneySend(lpTarget->Index, lpTarget->Money);
+
+	return 1;
+}
+
 void gObjMonsterDieGiveItem(LPOBJ lpObj, LPOBJ lpTarget)
 {
 	int aIndex = gObjMonsterGetTopHitDamageUser(lpObj);
@@ -134,7 +161,7 @@ void gObjMonsterDieGiveItem(LPOBJ lpObj, LPOBJ lpTarget)
 
 		if (money > 0)
 		{
-			if ((money = (GetLargeRand() % money)) > 0)
+			if ((money = (GetLargeRand() % money)) > 0 && gObjMonsterPetPickUpMoney(lpObj, lpTarget, money) == 0)
 			{
 				gMap[lpObj->Map].MoneyItemDrop(money, lpObj->X, lpObj->Y);
 			}
