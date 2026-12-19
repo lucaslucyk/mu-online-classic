@@ -104,6 +104,12 @@ public:
 
 	void StartBonus(int BonusIndex);
 
+	int FindBonus(const char* name);
+
+	bool StartBonusNow(int index, int minutes);
+
+	bool StopBonusNow(int index);
+
 private:
 
 	BONUS_INFO m_BonusInfo[MAX_BONUS];

@@ -707,6 +707,84 @@ test('a Horn of Uniria collects the zen on the ground near its owner (node build
     srv.disconnect(C.index);
 });
 
+test('/hhstart starts and ends the Happy Hour for everybody (node build)', async (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-hh-'));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const dataDir = path.join(tmp, 'Data');
+    const saveDir = path.join(tmp, 'saves');
+    const logDir = path.join(tmp, 'logs');
+    fs.cpSync(path.join(proto.REPO_DIR, 'src', 'server', 'Data'), dataDir, { recursive: true });
+    fs.mkdirSync(saveDir);
+    fs.mkdirSync(logDir);
+    // alice/GmAlice is a GameMaster (1); bob is not listed.
+    fs.writeFileSync(path.join(saveDir, 'GameMaster.txt'),
+        '//Account\tName\tLevel\n"alice"\t"GmAlice"\t1\nend\n');
+    // The daily 20:00 Happy Hour must not be running already: schedule it in 2000 only.
+    const bonus = path.join(dataDir, 'Event', 'BonusManager.dat');
+    const text = fs.readFileSync(bonus, 'latin1');
+    const daily = /^0\s+\*\s+\*\s+\*\s+\*\s+20\s+0\s+0\s*$/m;
+    assert.match(text, daily);
+    assert.match(text, /"Happy Hour"/);
+    fs.writeFileSync(bonus, text.replace(daily, '0\t2000\t1\t1\t*\t20\t0\t0'), 'latin1');
+
+    const srv = await startServer({ dataDir, saveDir, logDir, difficulty: 1 });
+    assert.equal(srv.initResult, 1);
+    function enterWorld(ip, account, name) {
+        const index = srv.connect(ip);
+        assert.equal(login(srv, index, account), LOGIN_OK);
+        characterList(srv, index);
+        assert.equal(createCharacter(srv, index, name), 1);
+        const from = srv.frames.length;
+        assert.equal(srv.sendC1(index, proto.characterSelect(name)), 1);
+        assert.equal(srv.find(index, 0xF3, 0x03, from).length, 1, `F3 03 character info for ${name}`);
+        return index;
+    }
+    const A = enterWorld('10.0.0.1', 'alice', 'GmAlice');
+    const B = enterWorld('10.0.0.2', 'bob', 'BobDK');
+    for (let i = 0; i < 30; i++) srv.tick(100); // both reach OBJECT_PLAYING (state timer)
+    function command(index, name, message) {
+        const from = srv.frames.length;
+        assert.equal(srv.sendC1(index, proto.chat(name, message)), 1);
+        return from;
+    }
+    const count = (s, re) => (s.match(re) || []).length;
+
+    let from = command(B, 'BobDK', '/hhstart 15');
+    assert.doesNotMatch(srv.textFor(B, from) + srv.textFor(A, from), /Happy Hour/, 'a normal player is refused');
+
+    for (const bad of ['/hhstart', '/hhstart abc', '/hhstart -5', '/hhstart 1441']) {
+        from = command(A, 'GmAlice', bad);
+        assert.match(srv.textFor(A, from), /Usage: \/hhstart/, `${bad} shows the usage`);
+        assert.doesNotMatch(srv.textFor(B, from), /Happy Hour/);
+    }
+    from = command(A, 'GmAlice', '/hhstart 0');
+    assert.match(srv.textFor(A, from), /Happy Hour is not running/);
+
+    from = command(A, 'GmAlice', '/hhstart 15');
+    for (const index of [A, B]) {
+        const got = srv.textFor(index, from);
+        assert.equal(count(got, /'Happy Hour' started/g), 1, `${index} sees the start`);
+        assert.match(got, /Happy Hour: 15 minute\(s\)/);
+    }
+    from = command(A, 'GmAlice', '/hhstart 30');
+    assert.equal(count(srv.textFor(B, from), /'Happy Hour' started/g), 0, 'a running Happy Hour is not started again');
+    assert.match(srv.textFor(B, from), /Happy Hour: 30 minute\(s\)/);
+
+    from = command(A, 'GmAlice', '/hhstart 0');
+    assert.match(srv.textFor(A, from), /Happy Hour ends now/);
+    // CBonusManager::MainProc runs once per real second (GetTickCount, time()).
+    for (let i = 0; i < 3 && !/'Happy Hour' finished/.test(srv.textFor(B, from)); i++) {
+        await new Promise((r) => setTimeout(r, 1100));
+        for (let k = 0; k < 5; k++) srv.tick(100);
+    }
+    assert.equal(count(srv.textFor(B, from), /'Happy Hour' finished/g), 1, 'everybody sees the end');
+    from = command(A, 'GmAlice', '/hhstart 0');
+    assert.match(srv.textFor(A, from), /Happy Hour is not running/);
+
+    srv.disconnect(A);
+    srv.disconnect(B);
+});
+
 test('a chat flood cannot grow a daily log file past its cap', async (t) => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-logcap-'));
     t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

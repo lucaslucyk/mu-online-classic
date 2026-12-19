@@ -51,4 +51,5 @@
 "/gm"	1	1	1	1	0	0	0	0	*	*	*	*	*	*	*	*	*	*	*	*	*	*	*	*	0	0	//gm <on|off>
 "/setlevel"	1	1	1	1	0	0	0	0	*	*	*	*	*	*	*	*	*	*	*	*	*	*	*	*	0	2	//setlevel <Level> [Character]
 "/setstats"	1	1	1	1	0	0	0	0	*	*	*	*	*	*	*	*	*	*	*	*	*	*	*	*	0	2	//setstats <Str> <Agi> <Vit> <Ene> [Character]
+"/hhstart"	1	1	1	1	0	0	0	0	*	*	*	*	*	*	*	*	*	*	*	*	*	*	*	*	0	1	//hhstart <Minutes> (0 ends it)
 end

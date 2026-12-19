@@ -534,3 +534,57 @@ void CBonusManager::StartBonus(int BonusIndex)
 	this->Init();
 }
 
+// Index of the bonus named `name` in BonusManager.dat (case-insensitive), or -1.
+int CBonusManager::FindBonus(const char* name)
+{
+	for (int n = 0; n < MAX_BONUS; n++)
+	{
+		if (this->m_BonusInfo[n].ValueInfo.empty() == 0 && _stricmp(this->m_BonusInfo[n].BonusName, name) == 0)
+		{
+			return n;
+		}
+	}
+
+	return -1;
+}
+
+// Starts bonus `index` now for `minutes`, outside its schedule (GM /hhstart).
+// A running bonus keeps going with the new duration. When it ends, MainProc
+// sends the end message and the schedule in BonusManager.dat resumes.
+bool CBonusManager::StartBonusNow(int index, int minutes)
+{
+	if (CHECK_RANGE(index, MAX_BONUS) == 0 || minutes < 1 || gServerInfo.m_BonusManagerSwitch == 0)
+	{
+		return false;
+	}
+
+	BONUS_INFO* lpInfo = &this->m_BonusInfo[index];
+
+	if (lpInfo->State != BONUS_STATE_START && lpInfo->StartMessage != -1)
+	{
+		gNotice.GCNoticeSendToAll(0, lpInfo->StartMessage, lpInfo->BonusName);
+	}
+
+	lpInfo->State = BONUS_STATE_START;
+
+	lpInfo->RemainTime = minutes * 60;
+
+	lpInfo->TargetTime = (int)(time(0) + lpInfo->RemainTime);
+
+	LogAdd(LOG_EVENT, "[Bonus Start Now][%s] For %d minute(s)", lpInfo->BonusName, minutes);
+
+	return true;
+}
+
+// Ends a running bonus at the next MainProc pass (end message, schedule resumes).
+bool CBonusManager::StopBonusNow(int index)
+{
+	if (CHECK_RANGE(index, MAX_BONUS) == 0 || this->m_BonusInfo[index].State != BONUS_STATE_START)
+	{
+		return false;
+	}
+
+	this->m_BonusInfo[index].TargetTime = (int)time(0);
+
+	return true;
+}

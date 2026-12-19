@@ -39,6 +39,7 @@ enum eCommandNumber
 	COMMAND_GM = 31,
 	COMMAND_GM_SETLEVEL = 32,
 	COMMAND_GM_SETSTATS = 33,
+	COMMAND_GM_HHSTART = 34,
 };
 
 //**********************************************//
@@ -234,6 +235,8 @@ public:
 	void CommandGMSetLevel(LPOBJ lpObj, char* arg);
 
 	void CommandGMSetStats(LPOBJ lpObj, char* arg);
+
+	void CommandGMHappyHourStart(LPOBJ lpObj, char* arg);
 
 private:
 

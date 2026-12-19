@@ -92,7 +92,7 @@ end
 
 In this build `/gm`, `/make`, `/makeset`, `/drop`, `/makemob`, `/addmoney`,
 `/submoney`, `/evo`, `/global`, `/gmove`, `/gmoveall`, `/chase`, `/bring`,
-`/disconnect`, `/fireworks`, `/tamastart`, `/skin` (re-skins any online player)
+`/disconnect`, `/fireworks`, `/tamastart`, `/hhstart`, `/skin` (re-skins any online player)
 and `/clearinv` always need an entry here (level 1 or more), whatever
 `Command.txt` says. `/setlevel <level> [character]` and
 `/setstats <str> <agi> <vit> <ene> [character]` (rewrite the level or base stats

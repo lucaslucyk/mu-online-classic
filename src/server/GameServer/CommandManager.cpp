@@ -335,6 +335,7 @@ bool CCommandManager::ManagementCore(LPOBJ lpObj, char* message)
 		case COMMAND_GM_SKIN:
 		case COMMAND_GM_MAKEMOB:
 		case COMMAND_GM_TAMASTART:
+		case COMMAND_GM_HHSTART:
 		case COMMAND_GM:
 		{
 			if (gGameMaster.CheckGameMasterLevel(lpObj, 1) == false)
@@ -607,6 +608,13 @@ bool CCommandManager::ManagementCore(LPOBJ lpObj, char* message)
 		case COMMAND_GM_SETSTATS:
 		{
 			this->CommandGMSetStats(lpObj, argument);
+
+			break;
+		}
+
+		case COMMAND_GM_HHSTART:
+		{
+			this->CommandGMHappyHourStart(lpObj, argument);
 
 			break;
 		}
@@ -2409,4 +2417,59 @@ void CCommandManager::CommandGMSetStats(LPOBJ lpObj, char* arg)
 	}
 
 	gLog.Output(LOG_COMMAND, "[CommandSetStats][%s][%s] - (Target: %s, Str: %d, Agi: %d, Vit: %d, Ene: %d)", lpObj->Account, lpObj->Name, lpTarget->Name, value[0], value[1], value[2], value[3]);
+}
+
+// /hhstart <minutes>: starts the "Happy Hour" bonus of Event/BonusManager.dat now
+// for 1..1440 minutes (a running one gets the new duration); /hhstart 0 ends it.
+void CCommandManager::CommandGMHappyHourStart(LPOBJ lpObj, char* arg)
+{
+	char text[16] = { 0 };
+
+	this->GetString(arg, text, sizeof(text), 0);
+
+	// Digits only: a missing or mistyped duration must not end a running Happy Hour.
+	bool digits = (text[0] != '\0' && strlen(text) <= 4);
+
+	for (int n = 0; digits && text[n] != '\0'; n++)
+	{
+		digits = (text[n] >= '0' && text[n] <= '9');
+	}
+
+	int minutes = digits ? atoi(text) : -1;
+
+	if (minutes < 0 || minutes > 1440)
+	{
+		gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] Usage: /hhstart <1-1440 minutes>, /hhstart 0 ends it");
+
+		return;
+	}
+
+	int index = gBonusManager.FindBonus("Happy Hour");
+
+	if (index < 0 || gServerInfo.m_BonusManagerSwitch == 0)
+	{
+		gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] Happy Hour is not configured (Event/BonusManager.dat, BonusManagerSwitch).");
+
+		return;
+	}
+
+	if (minutes == 0)
+	{
+		if (gBonusManager.StopBonusNow(index) == 0)
+		{
+			gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] Happy Hour is not running.");
+
+			return;
+		}
+
+		gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] Happy Hour ends now.");
+	}
+	else
+	{
+		gBonusManager.StartBonusNow(index, minutes);
+
+		gNotice.GCNoticeSendToAll(0, "Happy Hour: %d minute(s)", minutes);
+	}
+
+	gLog.Output(LOG_COMMAND, "[CommandHappyHourStart][%s][%s] - (Minutes: %d)", lpObj->Account, lpObj->Name, minutes);
 }

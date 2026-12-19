@@ -33,7 +33,7 @@ Commands are typed directly into the standard in-game chat input box (press `Ent
    - [Moderation & Teleportation (`/gmove`, `/gmoveall`, `/chase`, `/bring`, `/disconnect`)](#moderation--teleportation)
    - [Item Creation & Spawning (`/make`, `/makeset`, `/drop`)](#item-creation--spawning)
    - [Monster Spawning & Morphing (`/makemob`, `/skin`)](#monster-spawning--morphing)
-   - [Events & Celebrations (`/fireworks`, `/global`, `/tamastart`)](#events--celebrations)
+   - [Events & Celebrations (`/fireworks`, `/global`, `/tamastart`, `/hhstart`)](#events--celebrations)
 5. [Appendix & Reference Tables](#5-appendix--reference-tables)
    - [Move Destinations Table](#move-destinations-table)
    - [Item Group IDs Table](#item-group-ids-table)
@@ -94,6 +94,7 @@ Commands are typed directly into the standard in-game chat input box (press `Ent
 | `/makemob` | `<MonsterID> [quantity]` | Spawn monster(s) around the GM (auto-despawns after 30 min). |
 | `/skin` | `<player> <MonsterID>` | Change player model into a monster (`0` resets to normal). |
 | `/tamastart` | *none* | Trigger the Tamachan invasion event (starts in ~2 minutes). |
+| `/hhstart` | `<minutes>` | Start the Happy Hour bonus now for 1 to 1440 minutes; `0` ends it. |
 | `/setlevel` | `<level> [player]` | **Administrator only.** Set the level (1 to `MaxCharacterLevel`, 400 by default) of yourself or an online player; free points follow the level. |
 | `/setstats` | `<str> <agi> <vit> <ene> [player]` | **Administrator only.** Set the four base stats of yourself or an online player to exact values (class base to `MaxStatPoint`, 32767 by default). |
 
@@ -576,6 +577,17 @@ Drops an item onto the floor directly under the GM's coordinates:
 /tamastart
 ```
 - Manually initiates the custom "Tamachan" invasion event without waiting for the automatic event timer (begins in ~2 minutes).
+
+#### Happy Hour Trigger (`/hhstart`)
+```text
+/hhstart <minutes>
+```
+- Starts the "Happy Hour" bonus of `Event/BonusManager.dat` right away for `<minutes>` (1 to 1440), outside its schedule (every day at 20:00 server time, 60 minutes). By default it adds **+150% experience** on top of the realm's rate.
+- Everyone sees `'Happy Hour' started` and `Happy Hour: <minutes> minute(s)`; at the end, `'Happy Hour' finished`, and the daily schedule goes on as before.
+- On a running Happy Hour, `/hhstart <minutes>` sets the time left to `<minutes>`; `/hhstart 0` ends it now.
+- Examples:
+  - `/hhstart 15` — a 15-minute Happy Hour.
+  - `/hhstart 0` — end it.
 
 ---
 
