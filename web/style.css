@@ -275,6 +275,15 @@ header.mu-topbar {
   animation: mu-pulse-glow 1.6s infinite ease-in-out;
 }
 
+/* Auto on but paused while the player uses the mouse on the game */
+.mu-btn-auto.active.paused {
+  background: rgba(245, 158, 11, 0.25);
+  border-color: #f59e0b;
+  color: #fef3c7;
+  box-shadow: none;
+  animation: none;
+}
+
 @keyframes mu-pulse-glow {
   0%, 100% {
     box-shadow: 0 0 12px rgba(239, 68, 68, 0.45);

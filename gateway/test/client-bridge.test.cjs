@@ -743,7 +743,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login127$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login128$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);
@@ -1099,60 +1099,186 @@ test('solo mode: the pack URL is unchanged', () => {
 
 // ── Auto-attack: a press on the game ends it ─────────────────────────────────
 
-function loadAuto(gateway) {
+// Auto (web/app.js section 4b) runs right before each frame (section 9), so
+// these tests drive it with the fake screen of loadFrames.
+function loadAuto({ gateway = null } = {}) {
     const clicks = [];
     const btn = {
         classList: { toggle() {} },
         querySelector: () => null,
         addEventListener: (type, fn) => { if (type === 'click') clicks.push(fn); },
     };
-    const app = loadApp({ gateway, elements: { muBtnAutoAttack: btn } });
+    const text = { textContent: 'Auto' };
+    const workers = [];
+    class PumpURL extends URL {
+        static createObjectURL() { return 'blob:pump'; }
+        static revokeObjectURL() {}
+    }
+    const f = loadFrames({
+        gateway,
+        elements: { muBtnAutoAttack: btn, muAutoAttackText: text },
+        globals: {
+            Blob: class { constructor(parts) { this.parts = parts; } },
+            URL: PumpURL,
+            Worker: class {
+                constructor(url) { this.url = url; this.terminated = false; workers.push(this); }
+                postMessage() {}
+                terminate() { this.terminated = true; }
+            },
+        },
+    });
     const calls = [];
     for (const name of ['_mu_auto_attack', '_mu_cursor', '_mu_rbutton']) {
-        app.sandbox.Module[name] = (...args) => calls.push([name, ...args]);
+        f.sandbox.Module[name] = (...args) => calls.push([name, ...args]);
     }
-    const press = (id) => (app.docListeners.mousedown || [])
-        .filter((l) => l.capture)
-        .forEach((l) => l.fn({ target: { id } }));
-    return { ...app, calls, press, clickAuto: () => clicks[0]({ preventDefault() {} }) };
+    const fire = (into, type, ev) => (into[type] || []).filter((l) => l.capture || type === 'blur').forEach((l) => l.fn(ev));
+    const onGame = (type, ev = {}) => fire(f.docListeners, type, { target: { id: 'canvas' }, buttons: 0, ...ev });
+    // `ms` of a 60 Hz screen. Frame timestamps come from the page clock, as
+    // performance.now() and requestAnimationFrame share one clock in browsers.
+    const play = (ms) => {
+        for (let n = Math.round(ms * 60 / 1000); n > 0; n--) {
+            f.clock.tick(1000 / 60);
+            f.refresh(f.clock.now());
+        }
+    };
+    const count = (name, ...args) => calls.filter((c) => c[0] === name && args.every((a, i) => c[i + 1] === a)).length;
+    const pump = () => workers.find((w) => w.url === 'blob:pump');
+    return { ...f, calls, text, onGame, fire, play, count, pump, clickAuto: () => clicks[0]({ preventDefault() {} }) };
 }
 
 for (const [mode, gateway] of [['solo', null], ['gateway', { ws: '/ws' }]]) {
-    test(`${mode} mode: a press on the game ends Auto before the client sees it`, (t) => {
-        const { sandbox, docListeners, calls, press, clickAuto } = loadAuto(gateway);
-        t.after(() => sandbox.clearInterval(sandbox.muAutoAttackInterval));
-        assert.equal((docListeners.mousedown || []).filter((l) => l.capture).length, 1,
-            'one capture-phase mousedown listener on document');
+    test(`${mode} mode: Auto holds the right button on the hero before each frame, the client's pinning mode stays off`, () => {
+        const a = loadAuto({ gateway });
+        const frames = a.loop();
+        a.clickAuto();
+        assert.equal(a.sandbox.muAutoAttackActive, true);
+        assert.deepEqual(a.calls, [['_mu_auto_attack', 0]], 'the pinning mode drops real right clicks');
+        assert.equal(a.text.textContent, 'Stop');
+        assert.ok(a.pump(), 'the background frame timer started');
 
-        clickAuto();
-        assert.equal(sandbox.muAutoAttackActive, true);
-        assert.deepEqual(calls[0], ['_mu_auto_attack', 1]);
-        assert.match(sandbox.document.getElementById('muBtnAutoAttack').title, /click the game/);
+        a.calls.length = 0;
+        a.play(500);
+        assert.equal(a.count('_mu_cursor', 320, 240), frames.length, 'the cursor is on the hero every frame');
+        const presses = a.count('_mu_rbutton', 1);
+        assert.ok(presses >= 4 && presses <= 5, `a press every 120 ms (${presses} in 500 ms)`);
+        assert.equal(a.count('_mu_rbutton', 0), 0);
 
-        press('canvas');
-        assert.equal(sandbox.muAutoAttackActive, false);
-        assert.deepEqual(calls.slice(-2), [['_mu_auto_attack', 0], ['_mu_rbutton', 0]]);
-        assert.equal(sandbox.muAutoAttackInterval, null, 'the RMB loop stopped');
+        a.clickAuto();
+        assert.equal(a.sandbox.muAutoAttackActive, false);
+        assert.equal(a.count('_mu_rbutton', 0), 1, 'stopping releases the button');
+        assert.equal(a.text.textContent, 'Auto');
+        a.calls.length = 0;
+        a.play(500);
+        assert.deepEqual(a.calls, [], 'off: nothing before the frames');
     });
 }
 
-test('presses outside the game, or with Auto off, change nothing', (t) => {
-    const { sandbox, calls, press, clickAuto } = loadAuto(null);
-    t.after(() => sandbox.clearInterval(sandbox.muAutoAttackInterval));
+test('Auto pauses while the mouse is used on the game and goes on when it rests or leaves', () => {
+    const a = loadAuto();
+    a.loop();
+    a.clickAuto();
+    a.play(100);
 
-    press('canvas');
-    assert.equal(calls.length, 0, 'Auto off: a press on the game is left alone');
+    // Moving the mouse on the game: the button is released, the cursor is the player's.
+    a.calls.length = 0;
+    a.onGame('mousemove');
+    a.play(100);
+    assert.deepEqual(a.calls, [['_mu_rbutton', 0]]);
+    assert.equal(a.text.textContent, 'Paused');
+    a.play(1300);
+    assert.equal(a.count('_mu_rbutton', 1) + a.count('_mu_cursor', 320, 240), 0, 'still paused 1.4 s later');
+    a.play(200);
+    assert.ok(a.count('_mu_rbutton', 1) >= 1 && a.count('_mu_cursor', 320, 240) >= 1, 'goes on after 1.5 s at rest');
+    assert.equal(a.text.textContent, 'Stop');
 
-    clickAuto();
-    const before = calls.length;
-    press('muBtnInfo');
-    press('muTopBar');
-    assert.equal(sandbox.muAutoAttackActive, true, 'presses elsewhere keep Auto on');
-    assert.equal(calls.filter(([n, v]) => n === '_mu_auto_attack' && v === 0).length, 0);
-    assert.ok(calls.slice(before).every(([n]) => n !== '_mu_auto_attack'));
+    // A button held on the game keeps it paused, however long; its release starts the rest time.
+    a.calls.length = 0;
+    a.onGame('mousedown', { button: 0, buttons: 1 });
+    a.play(3000);
+    assert.equal(a.count('_mu_rbutton', 1), 0, 'paused while the left button is held');
+    a.fire(a.winListeners, 'mouseup', { buttons: 0 });
+    a.play(1400);
+    assert.equal(a.count('_mu_rbutton', 1), 0);
+    a.play(200);
+    assert.ok(a.count('_mu_rbutton', 1) >= 1);
 
-    clickAuto();
-    assert.equal(sandbox.muAutoAttackActive, false, 'the button still stops it');
+    // Leaving the game (another window or monitor) resumes at once; a move over
+    // something drawn on the canvas (relatedTarget canvas) does not count as leaving.
+    a.onGame('mousemove');
+    a.play(100);
+    a.calls.length = 0;
+    a.onGame('mouseout', { relatedTarget: { id: 'canvas' } });
+    a.play(100);
+    assert.equal(a.count('_mu_rbutton', 1), 0);
+    a.onGame('mouseout', { relatedTarget: null });
+    a.play(50);
+    assert.ok(a.count('_mu_rbutton', 1) >= 1, 'resumes when the mouse leaves the game');
+
+    // The page losing the focus resumes it too, even with the mouse still over the game.
+    a.onGame('mousemove');
+    a.play(100);
+    a.calls.length = 0;
+    a.sandbox.document.hasFocus = () => false;
+    a.play(50);
+    assert.ok(a.count('_mu_rbutton', 1) >= 1, 'resumes when another window has the focus');
+    a.sandbox.document.hasFocus = () => true;
+
+    // Events off the game do not pause it.
+    a.play(2000);
+    a.calls.length = 0;
+    a.fire(a.docListeners, 'mousemove', { target: { id: 'muTopBar' }, buttons: 0 });
+    a.fire(a.docListeners, 'mousedown', { target: { id: 'muBtnInfo' }, button: 0, buttons: 1 });
+    a.play(200);
+    assert.equal(a.count('_mu_rbutton', 0), 0);
+    assert.ok(a.count('_mu_rbutton', 1) >= 1);
+});
+
+test('Auto off: the mouse on the game changes nothing', () => {
+    const a = loadAuto();
+    a.loop();
+    a.onGame('mousemove');
+    a.onGame('mousedown', { button: 2, buttons: 2 });
+    a.play(500);
+    assert.deepEqual(a.calls, []);
+    assert.equal(a.pump(), undefined, 'no background timer');
+});
+
+test('Auto in a hidden tab: the worker timer runs the frames the browser no longer runs', () => {
+    const a = loadAuto();
+    const frames = a.loop();
+    a.clickAuto();
+    a.play(100);
+    const pump = a.pump();
+    assert.ok(pump && typeof pump.onmessage === 'function');
+
+    // The browser still runs frames: the timer leaves them alone.
+    const n = frames.length;
+    pump.onmessage();
+    assert.equal(frames.length, n);
+
+    // No frame for 300 ms (hidden, minimised, covered): each tick runs one frame.
+    a.clock.tick(300);
+    a.calls.length = 0;
+    pump.onmessage();
+    assert.equal(frames.length, n + 1);
+    assert.deepEqual(a.calls, [['_mu_cursor', 320, 240], ['_mu_rbutton', 1]], 'Auto acts on that frame');
+    for (let i = 0; i < 10; i++) { a.clock.tick(50); pump.onmessage(); }
+    assert.equal(frames.length, n + 11, 'one frame per 50 ms tick');
+    assert.ok(a.count('_mu_rbutton', 1) >= 4, 'and keeps attacking');
+
+    // Back on screen: the browser's frames again, each one once.
+    a.play(100);
+    const m = frames.length;
+    pump.onmessage();
+    assert.equal(frames.length, m, 'the timer is idle while the browser runs frames');
+    assert.ok(m - (n + 11) >= 5 && m - (n + 11) <= 7, `browser frames after the stall: ${m - (n + 11)}`);
+
+    // Auto off: the next tick ends the timer, and it runs no frame.
+    a.clickAuto();
+    a.clock.tick(500);
+    pump.onmessage();
+    assert.equal(pump.terminated, true);
+    assert.equal(frames.length, m);
 });
 
 // ── Font size for the screen (/config.ini before main() reads it) ────────────
@@ -1394,7 +1520,7 @@ test('shortcuts: Cmd combinations and hard reload reach the browser; game keys d
 });
 
 // ── Frame cap ───────────────────────────────────────────────────────────────
-function loadFrames({ search = '', saved = null, globals = {} } = {}) {
+function loadFrames({ search = '', saved = null, globals = {}, gateway, elements } = {}) {
     const queue = [];
     let rawId = 0;
     const cancelled = new Set();
@@ -1404,6 +1530,8 @@ function loadFrames({ search = '', saved = null, globals = {} } = {}) {
         setItem: (k, v) => { store.data[k] = String(v); },
     };
     const app = loadApp({
+        gateway,
+        elements,
         globals: {
             requestAnimationFrame: (cb) => { queue.push({ id: ++rawId, cb }); return rawId; },
             cancelAnimationFrame: (id) => cancelled.add(id),

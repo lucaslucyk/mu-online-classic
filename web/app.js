@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login127';
+const BUILD_VERSION = window.BUILD_VERSION = 'login128';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -1394,55 +1394,128 @@ window.muShowToast = function (msg, duration) {
   }, duration || 2500);
 };
 
-window.muAutoAttackActive = false;
-window.muAutoAttackInterval = null;
+// Auto: holds the right button with the cursor on the hero (the middle of the
+// 640x480 layout), so the selected skill hits whatever comes close.
+// - It stays on until the button is pressed again.
+// - Using the mouse on the game pauses it: the cursor and both buttons are the
+//   player's (walk, loot, drink, aim) until the mouse rests for AUTO_IDLE_MS
+//   or leaves the game, or the page loses the focus; then it goes on by itself.
+// - It keeps attacking with the tab hidden or the window covered: section 9
+//   runs the frames while window.muKeepRunning() is true.
+// The client's own Auto mode (_mu_auto_attack) pins the cursor every frame and
+// drops real right clicks, so it stays off: right before each frame (section 9
+// calls window.muBeforeFrame) the page parks the cursor and presses the right
+// button again every AUTO_PRESS_MS, as that mode did every 6 frames.
+(function () {
+  var AUTO_IDLE_MS = 1500, AUTO_PRESS_MS = 120;
+  var active = false, paused = false;
+  var lastUse = -Infinity, lastPress = -Infinity;
+  var buttons = 0, inside = false;
+  var now = (typeof performance !== 'undefined' && performance.now)
+    ? function () { return performance.now(); } : function () { return Date.now(); };
 
-window.muToggleAutoAttack = function () {
-  window.muAutoAttackActive = !window.muAutoAttackActive;
-  var on = window.muAutoAttackActive;
+  window.muAutoAttackActive = false;
+  window.muKeepRunning = function () { return active; };
 
-  var btn = document.getElementById('muBtnAutoAttack');
-  var playIcon = btn ? btn.querySelector('.mu-icon-play') : null;
-  var stopIcon = btn ? btn.querySelector('.mu-icon-stop') : null;
-  var textSpan = document.getElementById('muAutoAttackText');
-
-  if (btn) btn.classList.toggle('active', on);
-  if (playIcon) playIcon.style.display = on ? 'none' : 'block';
-  if (stopIcon) stopIcon.style.display = on ? 'block' : 'none';
-  if (textSpan) textSpan.textContent = on ? 'Stop' : 'Auto';
-  if (btn) btn.title = on ? 'Stop Auto-Attack (or click the game)' : 'Start Auto-Attack (Hold RMB at Center; click the game to stop)';
-
-  // 1. Call native C++ auto-attack export if available
-  if (typeof Module !== 'undefined' && Module._mu_auto_attack) {
-    Module._mu_auto_attack(on ? 1 : 0);
+  function module() {
+    var M = window.Module;
+    return M && M._mu_rbutton && M._mu_cursor ? M : null;
   }
 
-  // 2. High-reliability JS loop fallback
-  if (on) {
-    if (typeof Module !== 'undefined') {
-      if (Module._mu_cursor) Module._mu_cursor(320, 240);
-      if (Module._mu_rbutton) Module._mu_rbutton(1);
-    }
-    if (window.muAutoAttackInterval) clearInterval(window.muAutoAttackInterval);
-    window.muAutoAttackInterval = setInterval(function () {
-      if (!window.muAutoAttackActive) return;
-      if (typeof Module !== 'undefined') {
-        if (Module._mu_cursor) Module._mu_cursor(320, 240);
-        if (Module._mu_rbutton) Module._mu_rbutton(1);
-      }
-    }, 120);
-    window.muShowToast("Auto-Attack: ACTIVE (Center Targeting) - click the game to stop");
-  } else {
-    if (window.muAutoAttackInterval) {
-      clearInterval(window.muAutoAttackInterval);
-      window.muAutoAttackInterval = null;
-    }
-    if (typeof Module !== 'undefined' && Module._mu_rbutton) {
-      Module._mu_rbutton(0);
-    }
-    window.muShowToast("Auto-Attack: STOPPED");
+  function hidden() {
+    return document.visibilityState === 'hidden' || document.hidden === true;
   }
-};
+
+  // Paused while the player uses the mouse on the game.
+  function inUse() {
+    if (!inside || hidden() || (document.hasFocus && !document.hasFocus())) return false;
+    return buttons !== 0 || now() - lastUse < AUTO_IDLE_MS;
+  }
+
+  function showState() {
+    var btn = document.getElementById('muBtnAutoAttack');
+    var playIcon = btn && btn.querySelector ? btn.querySelector('.mu-icon-play') : null;
+    var stopIcon = btn && btn.querySelector ? btn.querySelector('.mu-icon-stop') : null;
+    var textSpan = document.getElementById('muAutoAttackText');
+    if (btn && btn.classList) {
+      btn.classList.toggle('active', active);
+      btn.classList.toggle('paused', active && paused);
+    }
+    if (playIcon) playIcon.style.display = active ? 'none' : 'block';
+    if (stopIcon) stopIcon.style.display = active ? 'block' : 'none';
+    if (textSpan) textSpan.textContent = !active ? 'Auto' : (paused ? 'Paused' : 'Stop');
+    if (btn) btn.title = active
+      ? 'Stop Auto-Attack. It pauses while you use the mouse on the game and goes on when the mouse rests.'
+      : 'Start Auto-Attack (right button held on your hero). Keeps going in the background.';
+  }
+
+  window.muBeforeFrame = function () {
+    if (!active) return;
+    var M = module();
+    if (!M) return;
+    var use = inUse();
+    if (use !== paused) {
+      paused = use;
+      if (paused) M._mu_rbutton(0); // the buttons are the player's now
+      lastPress = -Infinity;
+      showState();
+    }
+    if (paused) return;
+    M._mu_cursor(320, 240);
+    var t = now();
+    if (t - lastPress >= AUTO_PRESS_MS) {
+      M._mu_rbutton(1);
+      lastPress = t;
+    }
+  };
+
+  window.muToggleAutoAttack = function () {
+    active = !active;
+    window.muAutoAttackActive = active;
+    paused = false;
+    lastPress = -Infinity;
+    lastUse = -Infinity; // the button is outside the game: start right away
+    var M = window.Module;
+    if (M && M._mu_auto_attack) M._mu_auto_attack(0); // the client's pinning mode, see above
+    if (!active && M && M._mu_rbutton) M._mu_rbutton(0);
+    if (active && window.muFramePump) window.muFramePump.start();
+    showState();
+    window.muShowToast(active
+      ? 'Auto-Attack: ON. Use the mouse on the game to pause it; it goes on when the mouse rests.'
+      : 'Auto-Attack: STOPPED');
+  };
+
+  // The mouse on the game. Capture listeners on document run before the
+  // client's canvas handlers; they only watch, the client gets every event.
+  function onGame(ev) { return !!(ev && ev.target && ev.target.id === 'canvas'); }
+  function used(ev) {
+    if (!onGame(ev)) return;
+    inside = true;
+    lastUse = now();
+    if (typeof ev.buttons === 'number') buttons = ev.buttons;
+  }
+  if (document.addEventListener) {
+    document.addEventListener('mousemove', used, true);
+    document.addEventListener('wheel', used, true);
+    document.addEventListener('mousedown', function (ev) {
+      if (!onGame(ev)) return;
+      used(ev);
+      buttons |= 1 << (ev.button || 0);
+    }, true);
+    document.addEventListener('mouseout', function (ev) {
+      // Left the game (to the page, another window or monitor), not just moved
+      // between the canvas and something drawn over it.
+      if (onGame(ev) && !onGame({ target: ev.relatedTarget })) inside = false;
+    }, true);
+  }
+  if (window.addEventListener) {
+    window.addEventListener('mouseup', function (ev) {
+      if (buttons !== 0 && inside) lastUse = now(); // the rest time starts at the release
+      buttons = typeof ev.buttons === 'number' ? ev.buttons : 0;
+    }, true);
+    window.addEventListener('blur', function () { buttons = 0; });
+  }
+})();
 
 window.muToggleFullscreen = function () {
   var doc = document.documentElement;
@@ -1583,14 +1656,6 @@ window.muInstallTopBar = function () {
       e.preventDefault();
       window.muToggleAutoAttack();
     });
-    // While Auto runs the client pins its cursor to the center every frame and
-    // drops right clicks (src/client/browser/shell_login.cpp frame, on_button),
-    // so the mouse looks dead. A press on the game ends Auto first: this capture
-    // listener on document runs before the client's canvas handlers, so the
-    // same press then walks, attacks or clicks as usual.
-    document.addEventListener('mousedown', function (ev) {
-      if (window.muAutoAttackActive && ev.target && ev.target.id === 'canvas') window.muToggleAutoAttack();
-    }, true);
   }
 
   if (btnInfo) {
@@ -1975,7 +2040,7 @@ window.addEventListener('keydown', function (e) {
 // ── 9. Frame cap and Enter delivery ─────────────────────────────────────────
 // The client draws one frame per requestAnimationFrame (main loop fps 0).
 // Game logic runs in fixed 40 ms steps, but some effects advance once per drawn
-// frame: wing flaps, blinking notices, the Auto button's click every 6 frames.
+// frame: wing flaps and blinking notices.
 // On a 120 Hz screen (ProMotion, gaming monitors) they run twice as fast as on
 // a 60 Hz one. Hand the page at most `cap` frames a second, averaged, whatever
 // the screen. ?fps=N (20-240) changes the cap and is remembered; ?fps=0
@@ -2058,28 +2123,72 @@ window.addEventListener('keydown', function (e) {
   }
 
   var nextId = 0;
-  var live = {};
+  var live = {};            // id -> { raw: the browser's request id, step }
+  var lastRafT = -Infinity; // when the browser last ran a frame callback
   window.requestAnimationFrame = function (cb) {
     var id = ++nextId;
     function step(t) {
       if (!(id in live)) return;
-      if (!open(t)) { live[id] = raf.call(window, step); return; }
+      if (!open(t)) { live[id].raw = raf.call(window, fromRaf); return; }
       delete live[id];
+      // Section 4b: Auto sets the cursor and the right button right before the frame.
+      if (window.muBeforeFrame) window.muBeforeFrame(t);
       var t0 = now();
       cb(t);
       var spent = now() - t0;
       stats.busyMs += spent;
       if (spent > stats.worstMs) stats.worstMs = spent;
     }
-    live[id] = raf.call(window, step);
+    function fromRaf(t) { lastRafT = now(); step(t); }
+    live[id] = { raw: raf.call(window, fromRaf), step: step };
     return id;
   };
   window.cancelAnimationFrame = function (id) {
     if (!(id in live)) return;
-    if (typeof caf === 'function') caf.call(window, live[id]);
+    if (typeof caf === 'function') caf.call(window, live[id].raw);
     delete live[id];
   };
   if (cap) window.muFrameCap = cap;
+
+  // A hidden tab, a minimised window or one covered by another app gets no
+  // frames, so the client stops and Auto stops attacking. While
+  // window.muKeepRunning() is true (Auto on), a timer runs the waiting frame
+  // every PUMP_MS once the browser has not run one for STALL_MS. The timer
+  // lives in a worker: the page's own timers are slowed to one a second (or
+  // less) in a hidden tab, a worker's are not. Without workers, a page timer.
+  var PUMP_MS = 50, STALL_MS = 250, pump = null;
+  function pumpTick() {
+    if (!(window.muKeepRunning && window.muKeepRunning())) { stopPump(); return; }
+    var t = now();
+    if (t - lastRafT < STALL_MS) return;
+    var ids = Object.keys(live);
+    for (var i = 0; i < ids.length; i++) {
+      var f = live[ids[i]];
+      if (!f) continue;
+      if (typeof caf === 'function') caf.call(window, f.raw);
+      f.step(t);
+    }
+  }
+  function stopPump() {
+    if (pump) pump.stop();
+    pump = null;
+  }
+  window.muFramePump = {
+    start: function () {
+      if (pump) return;
+      try {
+        var src = 'setInterval(function () { postMessage(0); }, ' + PUMP_MS + ');';
+        var url = window.URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+        var w = new Worker(url);
+        w.onmessage = pumpTick;
+        pump = { stop: function () { w.terminate(); window.URL.revokeObjectURL(url); } };
+      } catch (e) {
+        var timer = setInterval(pumpTick, PUMP_MS);
+        pump = { stop: function () { clearInterval(timer); } };
+      }
+    },
+    running: function () { return !!pump; },
+  };
 
   // Enter from the keyboard, the touch keyboard or the gamepad.
   window.muEnterKey = function (down) {
