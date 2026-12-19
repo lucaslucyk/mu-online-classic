@@ -7,4 +7,14 @@
 13 1 0 -1 0 0 0 0 6 1 // Imp
 13 0 0 -1 0 0 0 0 7 1 // Guardian Angel
 13 3 0 -1 0 0 0 0 7 0 // Horn of Dinorant
+7 1 0 -1 0 0 0 0 0 0 // Dragon Helm
+8 1 0 -1 0 0 0 0 0 2 // Dragon Armor
+9 1 0 -1 0 0 0 0 0 5 // Dragon Pants
+10 1 0 -1 0 0 0 0 0 7 // Dragon Gloves
+11 1 0 -1 0 0 0 0 0 9 // Dragon Boots
+7 14 0 -1 0 0 0 0 2 0 // Guardian Helm
+8 14 0 -1 0 0 0 0 2 2 // Guardian Armor
+9 14 0 -1 0 0 0 0 2 4 // Guardian Pants
+10 14 0 -1 0 0 0 0 2 6 // Guardian Gloves
+11 14 0 -1 0 0 0 0 2 8 // Guardian Boots
 end
