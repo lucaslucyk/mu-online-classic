@@ -54,13 +54,16 @@ function loadShop(npcClass, items) {
         }
         sold.push(label);
     }
-    return sold;
+    return { sold, grid };
 }
+
+// Rows of the 8x15 grid that hold at least one item.
+const usedRows = (grid) => [...Array(15).keys()].filter((y) => grid.slice(y * 8, y * 8 + 8).some((c) => c !== null));
 
 const items = loadItems();
 
 test('Caren the Barmaid (Devias) sells the pets and the Dragon (DK) and Guardian (Elf) sets', () => {
-    const sold = loadShop(244, items);
+    const { sold } = loadShop(244, items);
     assert.deepEqual(sold.sort(), [
         'Dragon Armor', 'Dragon Boots', 'Dragon Gloves', 'Dragon Helm', 'Dragon Pants',
         'Guardian Angel', 'Guardian Armor', 'Guardian Boots', 'Guardian Gloves', 'Guardian Helm', 'Guardian Pants',
@@ -69,11 +72,12 @@ test('Caren the Barmaid (Devias) sells the pets and the Dragon (DK) and Guardian
 });
 
 test('Lumen the Barmaid (Lorencia) sells no event boxes, medals, Blood Castle or Devil Square tickets', () => {
-    const sold = loadShop(255, items);
+    const { sold, grid } = loadShop(255, items);
     // 14 11: Box of Luck (+0), Star of Sacred Birth (+1), Heart of Love (+3), Silver Medal (+5),
     // Gold Medal (+6), Box of Heaven (+7). 13 18: Cloak of Invisibility. 14 19: Devil's Invitation.
     for (const name of sold) assert.doesNotMatch(name, /^(Box of Luck|Cloak of Invisibility|Devil's Invitation)\b/);
     for (const keep of ['Large Healing Potion', 'Jewel of Bless', "Devil's Eye +1", "Devil's Key +4", 'Blood Bone +6', 'Scroll of Archangel +1']) {
         assert.ok(sold.includes(keep), `${keep} is still sold`);
     }
+    assert.deepEqual(usedRows(grid), [0, 1, 2, 3, 4, 5, 6, 7], 'packed from the top, no empty rows in between');
 });
