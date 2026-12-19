@@ -743,7 +743,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login130$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login131$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);
@@ -1132,7 +1132,9 @@ function loadAuto({ gateway = null } = {}) {
         f.sandbox.Module[name] = (...args) => calls.push([name, ...args]);
     }
     const fire = (into, type, ev) => (into[type] || []).filter((l) => l.capture || type === 'blur').forEach((l) => l.fn(ev));
-    const onGame = (type, ev = {}) => fire(f.docListeners, type, { target: { id: 'canvas' }, buttons: 0, ...ev });
+    // The canvas below a 40 px top bar, shown at 1280x960: twice the 640x480 layout.
+    const canvas = { id: 'canvas', getBoundingClientRect: () => ({ left: 0, top: 40, width: 1280, height: 960 }) };
+    const onGame = (type, ev = {}) => fire(f.docListeners, type, { target: canvas, buttons: 0, ...ev });
     // `ms` of a 60 Hz screen. Frame timestamps come from the page clock, as
     // performance.now() and requestAnimationFrame share one clock in browsers.
     const play = (ms) => {
@@ -1147,9 +1149,10 @@ function loadAuto({ gateway = null } = {}) {
 }
 
 for (const [mode, gateway] of [['solo', null], ['gateway', { ws: '/ws' }]]) {
-    test(`${mode} mode: Auto holds the right button and never moves the cursor`, () => {
+    test(`${mode} mode: Auto holds the right button and leaves the cursor where the mouse is`, () => {
         const a = loadAuto({ gateway });
         a.loop();
+        a.onGame('mousemove', { clientX: 200, clientY: 140 }); // (100, 50) in the 640x480 layout
         a.clickAuto();
         assert.equal(a.sandbox.muAutoAttackActive, true);
         assert.deepEqual(a.calls, [['_mu_auto_attack', 0]], 'the client mode pins the cursor and drops real right clicks');
@@ -1158,7 +1161,10 @@ for (const [mode, gateway] of [['solo', null], ['gateway', { ws: '/ws' }]]) {
 
         a.calls.length = 0;
         a.play(500);
-        assert.equal(a.count('_mu_cursor'), 0, 'the skill goes where the mouse points (Elf arrows keep their direction)');
+        // _mu_rbutton(1) centres the cursor until _mu_cursor was called once:
+        // the first press hands over the mouse position, then nothing moves it.
+        assert.deepEqual(a.calls.slice(0, 2), [['_mu_cursor', 100, 50], ['_mu_rbutton', 1]]);
+        assert.equal(a.count('_mu_cursor'), 1, 'the skill goes where the mouse points (Elf arrows keep their direction)');
         const presses = a.count('_mu_rbutton', 1);
         assert.ok(presses >= 4 && presses <= 5, `pressed again every 120 ms (${presses} in 500 ms)`);
         assert.equal(a.count('_mu_rbutton', 0), 0);
@@ -1180,11 +1186,13 @@ test('Auto: moving the mouse changes nothing; a left click on the game is a norm
     a.play(100);
 
     a.calls.length = 0;
-    a.onGame('mousemove');
+    a.onGame('mousemove', { clientX: 1279, clientY: 999 });
     a.fire(a.docListeners, 'wheel', { target: { id: 'canvas' } });
     a.play(500);
     assert.equal(a.count('_mu_rbutton', 0), 0, 'no pause while the mouse moves');
     assert.ok(a.count('_mu_rbutton', 1) >= 4);
+    assert.deepEqual(a.calls.filter((c) => c[0] === '_mu_cursor'), [['_mu_cursor', 639, 479]],
+        'the new mouse position, once, before the next press; never the middle');
     assert.equal(a.text.textContent, 'Stop');
 
     // Left button down on the game: the right one is let go until it comes up.

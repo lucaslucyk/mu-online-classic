@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login130';
+const BUILD_VERSION = window.BUILD_VERSION = 'login131';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -1406,7 +1406,12 @@ window.muShowToast = function (msg, duration) {
 // - It keeps going with the tab hidden or the window covered: section 9 runs
 //   the frames while window.muKeepRunning() is true.
 // The client's own Auto mode (_mu_auto_attack) pins the cursor to the middle
-// of the screen every frame and drops real right clicks, so it stays off:
+// of the screen every frame and drops real right clicks, so it stays off.
+// _mu_rbutton(1) also puts the cursor in the middle unless _mu_cursor was
+// called once (shell_login.cpp g_cursorSet): before a press the page hands the
+// client the mouse's own position, computed as the client's note_mouse does,
+// whenever the mouse moved since the last press. So the cursor stays where the
+// player put it.
 // right before each frame (section 9 calls window.muBeforeFrame) the page
 // presses the right button again every AUTO_PRESS_MS (a press while it is
 // already down changes nothing; it restores it after a real right click's
@@ -1418,6 +1423,7 @@ window.muShowToast = function (msg, duration) {
   var active = false, down = false;
   var lastPress = -Infinity, heldSince = -Infinity, gapUntil = -Infinity;
   var left = false;
+  var mouseX = -1, mouseY = -1, moved = false; // the mouse on the game, 640x480 layout
   var now = (typeof performance !== 'undefined' && performance.now)
     ? function () { return performance.now(); } : function () { return Date.now(); };
 
@@ -1459,6 +1465,8 @@ window.muShowToast = function (msg, duration) {
     }
     if (!down) heldSince = t;
     if (!down || t - lastPress >= AUTO_PRESS_MS) {
+      if (moved && M._mu_cursor) M._mu_cursor(mouseX, mouseY);
+      moved = false;
       rbutton(M, true);
       lastPress = t;
     }
@@ -1469,6 +1477,7 @@ window.muShowToast = function (msg, duration) {
     window.muAutoAttackActive = active;
     lastPress = -Infinity;
     gapUntil = -Infinity;
+    moved = mouseX >= 0; // the first press hands over the mouse position
     var M = window.Module;
     if (M && M._mu_auto_attack) M._mu_auto_attack(0); // the client's pinning mode, see above
     if (!active && M && M._mu_rbutton) rbutton(M, false);
@@ -1479,10 +1488,28 @@ window.muShowToast = function (msg, duration) {
       : 'Auto-Attack: STOPPED');
   };
 
-  // The left button on the game. The capture listener on document runs before
-  // the client's canvas handler; it only watches, the client gets the event.
+  // Where the mouse is on the game, as src/client/browser/shell_login.cpp
+  // note_mouse computes it: CSS pixels on the canvas over its displayed size
+  // (Module._viewW/_viewH), scaled to 640x480.
+  function track(ev) {
+    var c = ev && ev.target;
+    if (!c || c.id !== 'canvas' || typeof ev.clientX !== 'number') return;
+    var r = c.getBoundingClientRect ? c.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+    var M = window.Module || {};
+    var vw = (M._viewW | 0) || r.width, vh = (M._viewH | 0) || r.height;
+    if (!(vw > 0 && vh > 0)) return;
+    mouseX = Math.floor(Math.max(0, ev.clientX - r.left) * 640 / vw);
+    mouseY = Math.floor(Math.max(0, ev.clientY - r.top) * 480 / vh);
+    moved = true;
+  }
+
+  // The mouse and the left button on the game. The capture listeners on
+  // document run before the client's canvas handlers; they only watch, the
+  // client gets every event.
   if (document.addEventListener) {
+    document.addEventListener('mousemove', track, true);
     document.addEventListener('mousedown', function (ev) {
+      track(ev);
       if (ev && ev.button === 0 && ev.target && ev.target.id === 'canvas') left = true;
     }, true);
   }
