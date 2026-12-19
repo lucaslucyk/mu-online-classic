@@ -116,6 +116,7 @@ cd gateway && npm test
 | `MU_ACCESS_AUD` | empty | Application Audience (AUD) tag of the Access application (64 hex characters) |
 | `MU_ALLOW_REGISTER` | `true` | Password mode only: the first login of an unknown account registers it |
 | `MU_MAX_PLAYERS` | `20` | Simultaneous players; more sockets get HTTP 503 |
+| `TZ` | `UTC` | Time zone (IANA name, for example `America/Argentina/Buenos_Aires`) of the GameServer clock: the event schedules in `Data/Event` (Happy Hour, Blood Castle, Devil Square, invasions) and the log day files follow it. `compose.yaml` sets it from `MU_TIMEZONE` in `.env`. Gateway log lines stay in UTC |
 | `MU_LOG_DAYS` | `14` | GameServer log files older than this many days are deleted (at startup and daily) |
 | `MU_TRUST_PROXY` | `false` | Use `CF-Connecting-IP`/`X-Forwarded-For` as the client IP (rate limits, logs) and accept `X-Forwarded-Host` in the origin check. Set it only when every request comes through cloudflared |
 | `MU_ASSET_BASE_URL` | empty | `https://` base URL of a copy of `web/shell_login.data` at `<url>/assets/<sha256>/shell_login.data` (published by `.github/workflows/pages.yml`). Browsers download the 220 MB pack from there and fall back to this server when it fails. Empty: everything comes from this server. Anything but an `https://` URL stops the gateway at startup. See [DOCKER.md](DOCKER.md#client-asset-on-github-pages) |
