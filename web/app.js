@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login129';
+const BUILD_VERSION = window.BUILD_VERSION = 'login130';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -1394,42 +1394,39 @@ window.muShowToast = function (msg, duration) {
   }, duration || 2500);
 };
 
-// Auto: holds the right button with the cursor on the hero (the middle of the
-// 640x480 layout), so the selected skill hits whatever comes close.
-// - It stays on until the button is pressed again.
-// - Using the mouse on the game pauses it: the cursor and both buttons are the
-//   player's (walk, loot, drink, aim) until the mouse rests for AUTO_IDLE_MS
-//   or leaves the game, or the page loses the focus; then it goes on by itself.
-// - It keeps attacking with the tab hidden or the window covered: section 9
-//   runs the frames while window.muKeepRunning() is true.
-// The client's own Auto mode (_mu_auto_attack) pins the cursor every frame and
-// drops real right clicks, so it stays off: right before each frame (section 9
-// calls window.muBeforeFrame) the page parks the cursor and presses the right
-// button again every AUTO_PRESS_MS, as that mode did every 6 frames.
+// Auto: holds the right button for the player. The skill goes where the mouse
+// points, as with the real button held (the client re-picks the target under
+// the cursor while it is down: src/client/src/Input/Mouse_Hover.cpp), so the
+// cursor is never moved: an Elf's arrows keep the direction the player aims.
+// - Moving the mouse does not stop it, and it stays on until the button is
+//   pressed again.
+// - Left clicks on the game stay normal clicks (walk, loot, windows): the
+//   right button is let go while the left one is down and pressed again on
+//   the first frame after it comes up.
+// - It keeps going with the tab hidden or the window covered: section 9 runs
+//   the frames while window.muKeepRunning() is true.
+// The client's own Auto mode (_mu_auto_attack) pins the cursor to the middle
+// of the screen every frame and drops real right clicks, so it stays off:
+// right before each frame (section 9 calls window.muBeforeFrame) the page
+// presses the right button again every AUTO_PRESS_MS (a press while it is
+// already down changes nothing; it restores it after a real right click's
+// release). The client drops a hold that lasts an hour (Combat.cpp, 3600 s),
+// so every AUTO_RENEW_MS the button is let go for AUTO_GAP_MS, enough for
+// logic steps (40 ms each) to see it up and restart that count.
 (function () {
-  var AUTO_IDLE_MS = 1500, AUTO_PRESS_MS = 120;
-  var active = false, paused = false;
-  var lastUse = -Infinity, lastPress = -Infinity;
-  var buttons = 0, inside = false;
+  var AUTO_PRESS_MS = 120, AUTO_RENEW_MS = 10 * 60 * 1000, AUTO_GAP_MS = 150;
+  var active = false, down = false;
+  var lastPress = -Infinity, heldSince = -Infinity, gapUntil = -Infinity;
+  var left = false;
   var now = (typeof performance !== 'undefined' && performance.now)
     ? function () { return performance.now(); } : function () { return Date.now(); };
 
   window.muAutoAttackActive = false;
   window.muKeepRunning = function () { return active; };
 
-  function module() {
-    var M = window.Module;
-    return M && M._mu_rbutton && M._mu_cursor ? M : null;
-  }
-
-  function hidden() {
-    return document.visibilityState === 'hidden' || document.hidden === true;
-  }
-
-  // Paused while the player uses the mouse on the game.
-  function inUse() {
-    if (!inside || hidden() || (document.hasFocus && !document.hasFocus())) return false;
-    return buttons !== 0 || now() - lastUse < AUTO_IDLE_MS;
+  function rbutton(M, on) {
+    M._mu_rbutton(on ? 1 : 0);
+    down = on;
   }
 
   function showState() {
@@ -1437,34 +1434,32 @@ window.muShowToast = function (msg, duration) {
     var playIcon = btn && btn.querySelector ? btn.querySelector('.mu-icon-play') : null;
     var stopIcon = btn && btn.querySelector ? btn.querySelector('.mu-icon-stop') : null;
     var textSpan = document.getElementById('muAutoAttackText');
-    if (btn && btn.classList) {
-      btn.classList.toggle('active', active);
-      btn.classList.toggle('paused', active && paused);
-    }
+    if (btn && btn.classList) btn.classList.toggle('active', active);
     if (playIcon) playIcon.style.display = active ? 'none' : 'block';
     if (stopIcon) stopIcon.style.display = active ? 'block' : 'none';
-    if (textSpan) textSpan.textContent = !active ? 'Auto' : (paused ? 'Paused' : 'Stop');
+    if (textSpan) textSpan.textContent = active ? 'Stop' : 'Auto';
     if (btn) btn.title = active
-      ? 'Stop Auto-Attack. It pauses while you use the mouse on the game and goes on when the mouse rests.'
-      : 'Start Auto-Attack (right button held on your hero). Keeps going in the background.';
+      ? 'Stop Auto-Attack'
+      : 'Start Auto-Attack: holds the right button; the skill goes where the mouse points. Keeps going in the background.';
   }
 
   window.muBeforeFrame = function () {
     if (!active) return;
-    var M = module();
-    if (!M) return;
-    var use = inUse();
-    if (use !== paused) {
-      paused = use;
-      if (paused) M._mu_rbutton(0); // the buttons are the player's now
-      lastPress = -Infinity;
-      showState();
-    }
-    if (paused) return;
-    M._mu_cursor(320, 240);
+    var M = window.Module;
+    if (!M || !M._mu_rbutton) return;
     var t = now();
-    if (t - lastPress >= AUTO_PRESS_MS) {
-      M._mu_rbutton(1);
+    if (left || t < gapUntil) {
+      if (down) rbutton(M, false);
+      return;
+    }
+    if (down && t - heldSince >= AUTO_RENEW_MS) {
+      rbutton(M, false);
+      gapUntil = t + AUTO_GAP_MS;
+      return;
+    }
+    if (!down) heldSince = t;
+    if (!down || t - lastPress >= AUTO_PRESS_MS) {
+      rbutton(M, true);
       lastPress = t;
     }
   };
@@ -1472,48 +1467,30 @@ window.muShowToast = function (msg, duration) {
   window.muToggleAutoAttack = function () {
     active = !active;
     window.muAutoAttackActive = active;
-    paused = false;
     lastPress = -Infinity;
-    lastUse = -Infinity; // the button is outside the game: start right away
+    gapUntil = -Infinity;
     var M = window.Module;
     if (M && M._mu_auto_attack) M._mu_auto_attack(0); // the client's pinning mode, see above
-    if (!active && M && M._mu_rbutton) M._mu_rbutton(0);
+    if (!active && M && M._mu_rbutton) rbutton(M, false);
     if (active && window.muFramePump) window.muFramePump.start();
     showState();
     window.muShowToast(active
-      ? 'Auto-Attack: ON. Use the mouse on the game to pause it; it goes on when the mouse rests.'
+      ? 'Auto-Attack: ON. The skill goes where the mouse points; left clicks still work.'
       : 'Auto-Attack: STOPPED');
   };
 
-  // The mouse on the game. Capture listeners on document run before the
-  // client's canvas handlers; they only watch, the client gets every event.
-  function onGame(ev) { return !!(ev && ev.target && ev.target.id === 'canvas'); }
-  function used(ev) {
-    if (!onGame(ev)) return;
-    inside = true;
-    lastUse = now();
-    if (typeof ev.buttons === 'number') buttons = ev.buttons;
-  }
+  // The left button on the game. The capture listener on document runs before
+  // the client's canvas handler; it only watches, the client gets the event.
   if (document.addEventListener) {
-    document.addEventListener('mousemove', used, true);
-    document.addEventListener('wheel', used, true);
     document.addEventListener('mousedown', function (ev) {
-      if (!onGame(ev)) return;
-      used(ev);
-      buttons |= 1 << (ev.button || 0);
-    }, true);
-    document.addEventListener('mouseout', function (ev) {
-      // Left the game (to the page, another window or monitor), not just moved
-      // between the canvas and something drawn over it.
-      if (onGame(ev) && !onGame({ target: ev.relatedTarget })) inside = false;
+      if (ev && ev.button === 0 && ev.target && ev.target.id === 'canvas') left = true;
     }, true);
   }
   if (window.addEventListener) {
     window.addEventListener('mouseup', function (ev) {
-      if (buttons !== 0 && inside) lastUse = now(); // the rest time starts at the release
-      buttons = typeof ev.buttons === 'number' ? ev.buttons : 0;
+      if (!ev || ev.button === 0) left = false;
     }, true);
-    window.addEventListener('blur', function () { buttons = 0; });
+    window.addEventListener('blur', function () { left = false; });
   }
 })();
 
@@ -2131,7 +2108,7 @@ window.addEventListener('keydown', function (e) {
       if (!(id in live)) return;
       if (!open(t)) { live[id].raw = raf.call(window, fromRaf); return; }
       delete live[id];
-      // Section 4b: Auto sets the cursor and the right button right before the frame.
+      // Section 4b: Auto presses the right button right before the frame.
       if (window.muBeforeFrame) window.muBeforeFrame(t);
       var t0 = now();
       cb(t);

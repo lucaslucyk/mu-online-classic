@@ -743,7 +743,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login129$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login130$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);
@@ -1147,20 +1147,20 @@ function loadAuto({ gateway = null } = {}) {
 }
 
 for (const [mode, gateway] of [['solo', null], ['gateway', { ws: '/ws' }]]) {
-    test(`${mode} mode: Auto holds the right button on the hero before each frame, the client's pinning mode stays off`, () => {
+    test(`${mode} mode: Auto holds the right button and never moves the cursor`, () => {
         const a = loadAuto({ gateway });
-        const frames = a.loop();
+        a.loop();
         a.clickAuto();
         assert.equal(a.sandbox.muAutoAttackActive, true);
-        assert.deepEqual(a.calls, [['_mu_auto_attack', 0]], 'the pinning mode drops real right clicks');
+        assert.deepEqual(a.calls, [['_mu_auto_attack', 0]], 'the client mode pins the cursor and drops real right clicks');
         assert.equal(a.text.textContent, 'Stop');
         assert.ok(a.pump(), 'the background frame timer started');
 
         a.calls.length = 0;
         a.play(500);
-        assert.equal(a.count('_mu_cursor', 320, 240), frames.length, 'the cursor is on the hero every frame');
+        assert.equal(a.count('_mu_cursor'), 0, 'the skill goes where the mouse points (Elf arrows keep their direction)');
         const presses = a.count('_mu_rbutton', 1);
-        assert.ok(presses >= 4 && presses <= 5, `a press every 120 ms (${presses} in 500 ms)`);
+        assert.ok(presses >= 4 && presses <= 5, `pressed again every 120 ms (${presses} in 500 ms)`);
         assert.equal(a.count('_mu_rbutton', 0), 0);
 
         a.clickAuto();
@@ -1173,71 +1173,72 @@ for (const [mode, gateway] of [['solo', null], ['gateway', { ws: '/ws' }]]) {
     });
 }
 
-test('Auto pauses while the mouse is used on the game and goes on when it rests or leaves', () => {
+test('Auto: moving the mouse changes nothing; a left click on the game is a normal click', () => {
     const a = loadAuto();
     a.loop();
     a.clickAuto();
     a.play(100);
 
-    // Moving the mouse on the game: the button is released, the cursor is the player's.
     a.calls.length = 0;
     a.onGame('mousemove');
-    a.play(100);
-    assert.deepEqual(a.calls, [['_mu_rbutton', 0]]);
-    assert.equal(a.text.textContent, 'Paused');
-    a.play(1300);
-    assert.equal(a.count('_mu_rbutton', 1) + a.count('_mu_cursor', 320, 240), 0, 'still paused 1.4 s later');
-    a.play(200);
-    assert.ok(a.count('_mu_rbutton', 1) >= 1 && a.count('_mu_cursor', 320, 240) >= 1, 'goes on after 1.5 s at rest');
+    a.fire(a.docListeners, 'wheel', { target: { id: 'canvas' } });
+    a.play(500);
+    assert.equal(a.count('_mu_rbutton', 0), 0, 'no pause while the mouse moves');
+    assert.ok(a.count('_mu_rbutton', 1) >= 4);
     assert.equal(a.text.textContent, 'Stop');
 
-    // A button held on the game keeps it paused, however long; its release starts the rest time.
+    // Left button down on the game: the right one is let go until it comes up.
     a.calls.length = 0;
     a.onGame('mousedown', { button: 0, buttons: 1 });
-    a.play(3000);
-    assert.equal(a.count('_mu_rbutton', 1), 0, 'paused while the left button is held');
-    a.fire(a.winListeners, 'mouseup', { buttons: 0 });
-    a.play(1400);
-    assert.equal(a.count('_mu_rbutton', 1), 0);
-    a.play(200);
-    assert.ok(a.count('_mu_rbutton', 1) >= 1);
-
-    // Leaving the game (another window or monitor) resumes at once; a move over
-    // something drawn on the canvas (relatedTarget canvas) does not count as leaving.
-    a.onGame('mousemove');
-    a.play(100);
+    a.play(400);
+    assert.deepEqual(a.calls, [['_mu_rbutton', 0]], 'released once, not pressed while the left button is down');
     a.calls.length = 0;
-    a.onGame('mouseout', { relatedTarget: { id: 'canvas' } });
-    a.play(100);
-    assert.equal(a.count('_mu_rbutton', 1), 0);
-    a.onGame('mouseout', { relatedTarget: null });
-    a.play(50);
-    assert.ok(a.count('_mu_rbutton', 1) >= 1, 'resumes when the mouse leaves the game');
+    a.fire(a.winListeners, 'mouseup', { button: 0, buttons: 0 });
+    a.play(20);
+    assert.deepEqual(a.calls, [['_mu_rbutton', 1]], 'pressed again on the next frame');
 
-    // The page losing the focus resumes it too, even with the mouse still over the game.
-    a.onGame('mousemove');
-    a.play(100);
+    // A real right click, or a left press off the game, does not let it go.
     a.calls.length = 0;
-    a.sandbox.document.hasFocus = () => false;
-    a.play(50);
-    assert.ok(a.count('_mu_rbutton', 1) >= 1, 'resumes when another window has the focus');
-    a.sandbox.document.hasFocus = () => true;
-
-    // Events off the game do not pause it.
-    a.play(2000);
-    a.calls.length = 0;
-    a.fire(a.docListeners, 'mousemove', { target: { id: 'muTopBar' }, buttons: 0 });
+    a.onGame('mousedown', { button: 2, buttons: 2 });
     a.fire(a.docListeners, 'mousedown', { target: { id: 'muBtnInfo' }, button: 0, buttons: 1 });
-    a.play(200);
+    a.play(300);
     assert.equal(a.count('_mu_rbutton', 0), 0);
-    assert.ok(a.count('_mu_rbutton', 1) >= 1);
+    assert.ok(a.count('_mu_rbutton', 1) >= 2);
+    a.fire(a.winListeners, 'mouseup', { button: 0, buttons: 0 });
+
+    // The page losing the focus mid-click (no mouseup) does not leave it let go.
+    a.onGame('mousedown', { button: 0, buttons: 1 });
+    a.play(100);
+    a.calls.length = 0;
+    a.fire(a.winListeners, 'blur', {});
+    a.play(20);
+    assert.deepEqual(a.calls, [['_mu_rbutton', 1]]);
+});
+
+test('Auto: the hold is renewed every 10 minutes (the client drops one that lasts an hour)', () => {
+    const a = loadAuto();
+    a.loop();
+    a.clickAuto();
+    a.calls.length = 0;
+    a.play(10 * 60 * 1000 - 1000);
+    assert.equal(a.count('_mu_rbutton', 0), 0, 'held for 10 minutes');
+    let frames = 0;
+    while (a.count('_mu_rbutton', 0) === 0 && frames < 120) { a.play(1000 / 60); frames++; }
+    assert.ok(frames > 0 && frames < 120, `let go at 10 minutes (frame ${frames} of the last 2 s)`);
+    a.calls.length = 0;
+    a.play(130);
+    assert.equal(a.count('_mu_rbutton', 1), 0, 'up for 150 ms, so logic steps see it up');
+    a.play(50);
+    assert.ok(a.count('_mu_rbutton', 1) >= 1, 'then held again');
+    assert.equal(a.count('_mu_rbutton', 0), 0, 'once');
 });
 
 test('Auto off: the mouse on the game changes nothing', () => {
     const a = loadAuto();
     a.loop();
     a.onGame('mousemove');
-    a.onGame('mousedown', { button: 2, buttons: 2 });
+    a.onGame('mousedown', { button: 0, buttons: 1 });
+    a.fire(a.winListeners, 'mouseup', { button: 0, buttons: 0 });
     a.play(500);
     assert.deepEqual(a.calls, []);
     assert.equal(a.pump(), undefined, 'no background timer');
@@ -1261,7 +1262,7 @@ test('Auto in a hidden tab: the worker timer runs the frames the browser no long
     a.calls.length = 0;
     pump.onmessage();
     assert.equal(frames.length, n + 1);
-    assert.deepEqual(a.calls, [['_mu_cursor', 320, 240], ['_mu_rbutton', 1]], 'Auto acts on that frame');
+    assert.deepEqual(a.calls, [['_mu_rbutton', 1]], 'Auto acts on that frame');
     for (let i = 0; i < 10; i++) { a.clock.tick(50); pump.onmessage(); }
     assert.equal(frames.length, n + 11, 'one frame per 50 ms tick');
     assert.ok(a.count('_mu_rbutton', 1) >= 4, 'and keeps attacking');
