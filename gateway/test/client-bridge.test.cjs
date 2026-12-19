@@ -743,7 +743,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login128$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login129$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);
@@ -1725,4 +1725,44 @@ test('stats panel: off by default; ?stats=1 shows fps, screen rate, frame time, 
     assert.match(text, /^fps 6\d \(screen 12\d Hz, cap 60\)/);
     assert.match(text, /canvas 2560x1400 @2\.00x/);
     assert.match(text, /ping (\d+ ms|-)/);
+});
+
+test('stats panel: the Stats button turns it on and off, remembered, and shows its state', () => {
+    let next = 0;
+    const live = new Set();
+    const globals = {
+        setInterval: () => { live.add(++next); return next; },
+        clearInterval: (id) => { live.delete(id); },
+    };
+    const classes = new Set();
+    let click = null;
+    const btn = {
+        attributes: {},
+        title: '',
+        classList: { toggle: (c, on) => { if (on) classes.add(c); else classes.delete(c); } },
+        setAttribute(k, v) { this.attributes[k] = v; },
+        addEventListener: (type, fn) => { if (type === 'click') click = fn; },
+    };
+    const f = loadFrames({ elements: { muBtnStats: btn }, globals });
+    assert.equal(live.size, 0, 'off by default');
+    assert.equal(classes.has('active'), false);
+    assert.equal(btn.attributes['aria-pressed'], 'false');
+
+    click({ preventDefault() {} });
+    assert.equal(f.store.data.muStats, '1', 'remembered on');
+    assert.equal(live.size, 2, 'render and ping timers');
+    assert.ok(classes.has('active'));
+    assert.equal(btn.attributes['aria-pressed'], 'true');
+    assert.match(btn.title, /Hide/);
+
+    click({ preventDefault() {} });
+    assert.equal(f.store.data.muStats, '0', 'remembered off');
+    assert.equal(live.size, 0, 'timers stopped');
+    assert.equal(classes.has('active'), false);
+
+    // A page loaded with it on shows the button pressed.
+    classes.clear();
+    const g = loadFrames({ elements: { muBtnStats: btn }, globals, saved: null, search: '?stats=1' });
+    assert.ok(classes.has('active'));
+    assert.equal(g.store.data.muStats, '1');
 });

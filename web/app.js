@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login128';
+const BUILD_VERSION = window.BUILD_VERSION = 'login129';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -2222,26 +2222,27 @@ window.addEventListener('keydown', function (e) {
   }, true);
 })();
 
-// ── 10. Performance panel (?stats=1) ────────────────────────────────────────
+// ── 10. Performance panel (Stats button, ?stats=1) ──────────────────────────
 // Shows where frame time goes, to tell a slow client from a slow server:
 // drawn frames per second and the screen's refresh rate, time spent inside
 // the game's frame (average and worst), the longest gap between two frames,
-// canvas size and the round trip to the server. ?stats=1 turns it on and is
-// remembered; ?stats=0 turns it off.
+// canvas size and the round trip to the server. The Stats button in the top
+// bar turns it on and off; ?stats=1 / ?stats=0 do the same. Remembered.
 (function () {
+  if (!document.createElement) return;
   var on = false;
   try {
     var q = new URLSearchParams(location.search || '').get('stats');
     if (q === '1' || q === '0') localStorage.setItem('muStats', q);
     on = localStorage.getItem('muStats') === '1';
   } catch (e) {}
-  if (!on || !document.createElement) return;
 
   var clock = (typeof performance !== 'undefined' && performance.now)
     ? function () { return performance.now(); } : function () { return Date.now(); };
   var box = null;
   var pingMs = null;
-  var last = { refreshes: 0, frames: 0, busyMs: 0, at: clock() };
+  var timers = null;
+  var last = null;
 
   function ping() {
     if (typeof fetch !== 'function') return;
@@ -2251,9 +2252,14 @@ window.addEventListener('keydown', function (e) {
     }, function () { pingMs = null; });
   }
 
+  function snapshot() {
+    var st = window.muFrameStats || { refreshes: 0, frames: 0, busyMs: 0 };
+    return { refreshes: st.refreshes, frames: st.frames, busyMs: st.busyMs, at: clock() };
+  }
+
   function render() {
     var st = window.muFrameStats;
-    if (!st) return;
+    if (!st || !timers) return;
     if (!box) {
       box = document.createElement('div');
       box.id = 'muStats';
@@ -2281,7 +2287,51 @@ window.addEventListener('keydown', function (e) {
     st.worstGapMs = 0;
   }
 
-  setInterval(render, 1000);
-  setInterval(ping, 5000);
-  ping();
+  function start() {
+    if (timers) return;
+    last = snapshot();
+    if (window.muFrameStats) { window.muFrameStats.worstMs = 0; window.muFrameStats.worstGapMs = 0; }
+    timers = [setInterval(render, 1000), setInterval(ping, 5000)];
+    ping();
+  }
+
+  function stop() {
+    if (!timers) return;
+    clearInterval(timers[0]);
+    clearInterval(timers[1]);
+    timers = null;
+    if (box && box.parentNode) box.parentNode.removeChild(box);
+    box = null;
+  }
+
+  function showButton() {
+    var btn = document.getElementById('muBtnStats');
+    if (!btn) return;
+    if (btn.classList) btn.classList.toggle('active', on);
+    if (btn.setAttribute) btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.title = on ? 'Hide the performance panel' : 'Show the performance panel: fps, frame time, ping';
+  }
+
+  window.muToggleStats = function () {
+    on = !on;
+    try { localStorage.setItem('muStats', on ? '1' : '0'); } catch (e) {}
+    if (on) start(); else stop();
+    showButton();
+  };
+
+  function install() {
+    var btn = document.getElementById('muBtnStats');
+    if (btn && !btn._muStats) {
+      btn._muStats = true;
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        window.muToggleStats();
+      });
+    }
+    showButton();
+  }
+
+  if (on) start();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install);
+  else install();
 })();

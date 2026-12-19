@@ -275,6 +275,13 @@ header.mu-topbar {
   animation: mu-pulse-glow 1.6s infinite ease-in-out;
 }
 
+/* Stats Toggle Button (on: the performance panel is shown) */
+.mu-btn-stats.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #e0f2fe;
+}
+
 /* Auto on but paused while the player uses the mouse on the game */
 .mu-btn-auto.active.paused {
   background: rgba(245, 158, 11, 0.25);
