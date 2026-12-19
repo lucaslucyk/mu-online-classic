@@ -318,6 +318,8 @@ async function main() {
     }
     // MU_ASSET_BASE_URL: the URL needs the pack's sha256. Started here, awaited
     // before listening, so hashing (no sidecar file) overlaps the GameServer startup.
+    // MU_EXP_RATE: the page shows this rate instead of the preset's in the realm badge and Info.
+    const expConfig = cfg.expRate > 0 ? { expRate: cfg.expRate } : null;
     let packConfig = null; // { assetUrl, assetSize } for window.MU_GATEWAY
     let packPending = Promise.resolve(null);
     if (cfg.assetBaseUrl && packMissing) {
@@ -418,7 +420,7 @@ async function main() {
 
     async function serveIndex(req, res, account) {
         const html = await fs.promises.readFile(path.join(WEB_DIR, 'index.html'), 'utf8');
-        const config = JSON.stringify({ ws: '/ws', difficulty: cfg.difficulty, account, ...packConfig }).replace(/</g, '\\u003c');
+        const config = JSON.stringify({ ws: '/ws', difficulty: cfg.difficulty, ...expConfig, account, ...packConfig }).replace(/</g, '\\u003c');
         // Gateway mode: app.js reads window.MU_GATEWAY; the solo save buttons do not apply.
         const inject = `<script>window.MU_GATEWAY=${config};</script>` +
             '<style>#muBtnSave,#muBtnImport,#muBtnExport{display:none!important}</style>';

@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login126';
+const BUILD_VERSION = window.BUILD_VERSION = 'login127';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -1479,9 +1479,15 @@ window.muUpdateRealmBadge = function (mode) {
     { name: 'ATLANTIS [FUN] (30x)', class: 'realm-fun-hard', title: 'Server Realm: Atlantis [Hard FUN] (30x EXP, Top Shop Gear, Wings & Kundun Boxes)' }
   ];
   var m = modes[mode] || modes[0];
-  lbl.textContent = m.name;
+  // Gateway started with MU_EXP_RATE (window.MU_GATEWAY.expRate): that rate
+  // replaces the preset's in the badge and in this realm's Info card.
+  var g = window.MU_GATEWAY;
+  var rate = g && (g.expRate | 0) > 0 && (g.difficulty | 0) === mode ? (g.expRate | 0) : 0;
+  lbl.textContent = rate ? m.name.replace(/\(\d+x\)$/, '(' + rate + 'x)') : m.name;
   badge.className = 'mu-realm-badge ' + m.class;
-  badge.title = m.title;
+  badge.title = rate ? m.title.replace(/\d+x EXP/, rate + 'x EXP') : m.title;
+  var card = rate && document.querySelector ? document.querySelector('.mu-realm-card.' + m.class + ' .mu-realm-rate') : null;
+  if (card) card.textContent = card.textContent.replace(/^\d+x EXP/, rate + 'x EXP');
 };
 
 window.muOpenInfoModal = function () {

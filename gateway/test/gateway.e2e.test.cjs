@@ -253,7 +253,7 @@ test('gateway end to end', async (t) => {
         const idx = await request(port, 'GET', '/', { headers: { Cookie: aliceCookie } });
         assert.equal(idx.status, 200);
         assert.match(idx.headers['cache-control'], /no-store/);
-        assert.ok(idx.body.toString().includes('window.MU_GATEWAY={"ws":"/ws","difficulty":1,"account":"alice"}'));
+        assert.ok(idx.body.toString().includes('window.MU_GATEWAY={"ws":"/ws","difficulty":1,"expRate":300,"account":"alice"}'));
         const alt = await request(port, 'GET', '/%69ndex.html', { headers: { Cookie: aliceCookie } });
         assert.equal(alt.status, 200);
         assert.match(alt.headers['cache-control'], /no-store/);

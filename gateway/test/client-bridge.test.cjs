@@ -161,6 +161,31 @@ function loadApp({ gateway, sessionStatus = 200, sessionFetch, assetFetch, healt
 
 const flush = () => new Promise((r) => setImmediate(r));
 
+test('realm badge and Info card show MU_GATEWAY.expRate instead of the preset rate', () => {
+    const badgeElements = () => ({
+        muRealmLabel: { textContent: '' },
+        muRealmBadge: { className: '', title: '' },
+    });
+    const card = { textContent: '100x EXP Rate • Classic' };
+    let elements = badgeElements();
+    let { sandbox } = loadApp({ gateway: { ws: '/ws', difficulty: 1, expRate: 300 }, elements });
+    assert.equal(elements.muRealmLabel.textContent, 'VALHALLA [MED] (300x)');
+    assert.equal(elements.muRealmBadge.className, 'mu-realm-badge realm-medium');
+    assert.match(elements.muRealmBadge.title, /^Server Realm: Valhalla \[Medium\] \(300x EXP Rate, 100% Drops/);
+    const asked = [];
+    sandbox.document.querySelector = (sel) => { asked.push(sel); return card; };
+    sandbox.muUpdateRealmBadge(1);
+    assert.deepEqual(asked, ['.mu-realm-card.realm-medium .mu-realm-rate']);
+    assert.equal(card.textContent, '300x EXP Rate • Classic');
+    sandbox.muUpdateRealmBadge(2); // another realm keeps its preset rate
+    assert.equal(elements.muRealmLabel.textContent, 'ASGARD [HARD] (30x)');
+    assert.equal(asked.length, 1, 'only the server realm card is changed');
+
+    elements = badgeElements();
+    loadApp({ gateway: { ws: '/ws', difficulty: 1 }, elements });
+    assert.equal(elements.muRealmLabel.textContent, 'VALHALLA [MED] (100x)', 'no expRate: the preset rate');
+});
+
 test('gateway mode: WebSocket bridge, no server worker', async () => {
     const { sandbox, workers, fetches, pushes } = loadApp({ gateway: { ws: '/ws', difficulty: 2 } });
     const bridge = sandbox.soloBridge;
@@ -718,7 +743,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login126$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login127$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);

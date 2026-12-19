@@ -110,8 +110,8 @@ cd gateway && npm test
 | `MU_DATA_DIR` | `src/server/Data` | GameServer data, read only |
 | `MU_SAVE_DIR` | `gateway/saves` | Saves and gateway accounts (gitignored default) |
 | `MU_LOG_DIR` | `gateway/logs` | GameServer logs |
-| `MU_DIFFICULTY` | `0` | 0 Easy, 1 Medium, 2 Hard, 3-5 FUN variants. Fixed for the process |
-| `MU_EXP_RATE` | `0` | Experience rate (normal and Blood Castle / Devil Square) replacing the realm's (Easy 300, Medium 100, Hard 30); drops, monsters and resets stay the realm's. `0`: the realm's rate. Fixed for the process |
+| `MU_DIFFICULTY` | `0` | 0 Easy, 1 Medium, 2 Hard, 3-5 FUN variants. Fixed for the process. The page's realm badge and Info card show it |
+| `MU_EXP_RATE` | `0` | Experience rate (normal and Blood Castle / Devil Square) replacing the realm's (Easy 300, Medium 100, Hard 30); drops, monsters and resets stay the realm's. `0`: the realm's rate. Fixed for the process. The page's realm badge and Info card show it |
 | `MU_ACCESS_TEAM_DOMAIN` | empty | Cloudflare Access team domain, for example `team.cloudflareaccess.com` (an `https://` host, nothing else). Together with `MU_ACCESS_AUD` it turns on [Cloudflare Access mode](#cloudflare-access-mode). Only one of the two set, or a bad value, stops the gateway at startup |
 | `MU_ACCESS_AUD` | empty | Application Audience (AUD) tag of the Access application (64 hex characters) |
 | `MU_ALLOW_REGISTER` | `true` | Password mode only: the first login of an unknown account registers it |
