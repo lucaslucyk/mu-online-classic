@@ -1532,6 +1532,14 @@ void CServerInfo::ReadCommonInfo(const char* section, const char* path)
 
 	this->m_JewelOfSoulAddLuckRate[3] = GetPrivateProfileInt(section, "JewelOfSoulAddLuckRate_AL3", 0, path);
 
+	this->m_JewelOfLifeAddLuckRate[0] = GetPrivateProfileInt(section, "JewelOfLifeAddLuckRate_AL0", 0, path);
+
+	this->m_JewelOfLifeAddLuckRate[1] = GetPrivateProfileInt(section, "JewelOfLifeAddLuckRate_AL1", 0, path);
+
+	this->m_JewelOfLifeAddLuckRate[2] = GetPrivateProfileInt(section, "JewelOfLifeAddLuckRate_AL2", 0, path);
+
+	this->m_JewelOfLifeAddLuckRate[3] = GetPrivateProfileInt(section, "JewelOfLifeAddLuckRate_AL3", 0, path);
+
 	this->m_FruitAddPointMin = GetPrivateProfileInt(section, "FruitAddPointMin", 0, path);
 
 	this->m_FruitAddPointMax = GetPrivateProfileInt(section, "FruitAddPointMax", 0, path);

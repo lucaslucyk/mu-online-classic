@@ -355,6 +355,9 @@ These are in the shared GameServer code and data, so the solo build has them too
   no box change since the last answer is held until the next item move
   (`CChaosBox::CGChaosMixRateRecv`). Picking an item up asks before the server
   knows it left, and the client would keep the old rate.
+- Jewel of Soul and Jewel of Life succeed 70% of the time, 85% on an item with
+  Luck (upstream 50%, and Life had no Luck bonus): `JewelOfSoul*` and
+  `JewelOfLife*` in `src/server/Data/GameServerInfo - Common.dat`.
 - A chat command the server does not have answers "Unknown command" instead of
   doing nothing.
 

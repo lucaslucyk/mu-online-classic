@@ -167,6 +167,7 @@ public:
 	int m_JewelOfSoulSuccessRate[MAX_ACCOUNT_LEVEL];
 	int m_JewelOfLifeSuccessRate[MAX_ACCOUNT_LEVEL];
 	int m_JewelOfSoulAddLuckRate[MAX_ACCOUNT_LEVEL];
+	int m_JewelOfLifeAddLuckRate[MAX_ACCOUNT_LEVEL];
 	int m_FruitAddPointMin;
 	int m_FruitAddPointMax;
 	int m_FruitAddPointSuccessRate[MAX_ACCOUNT_LEVEL];

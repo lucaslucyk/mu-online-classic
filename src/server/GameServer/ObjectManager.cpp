@@ -1653,7 +1653,14 @@ bool CObjectManager::CharacterUseJewelOfLife(LPOBJ lpObj, int SourceSlot, int Ta
 		return 0;
 	}
 
-	if ((GetLargeRand() % 100) < gServerInfo.m_JewelOfLifeSuccessRate[lpObj->AccountLevel])
+	int rate = gServerInfo.m_JewelOfLifeSuccessRate[lpObj->AccountLevel];
+
+	if (lpItem->m_LuckOption != 0)
+	{
+		rate += gServerInfo.m_JewelOfLifeAddLuckRate[lpObj->AccountLevel];
+	}
+
+	if ((GetLargeRand() % 100) < rate)
 	{
 		if (lpItem->m_AddOption == 0 && ((gItemManager.GetBehavior(lpItem->m_Index) >= GET_ITEM(12, 3) && gItemManager.GetBehavior(lpItem->m_Index) <= GET_ITEM(12, 6)) || gCustomWing.CheckCustomWingByItem(lpItem->m_Index)))
 		{
