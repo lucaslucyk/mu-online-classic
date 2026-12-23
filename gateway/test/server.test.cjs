@@ -246,6 +246,11 @@ test('multiplayer server (node build)', async (t) => {
         from = srv.frames.length;
         assert.equal(srv.sendC1(A, proto.chat('Hero1', '/re on')), 1);
         assert.ok(!srv.textFor(A, from).includes('not allowed'), '/re stays open');
+        assert.ok(!srv.textFor(A, from).includes('Unknown command'));
+        // A command the server does not have says so instead of vanishing.
+        from = srv.frames.length;
+        assert.equal(srv.sendC1(A, proto.chat('Hero1', '/follow Hero2')), 1);
+        assert.ok(srv.textFor(A, from).includes('Unknown command: /follow'), 'unknown command notice');
     });
 
     await t.test('malformed and oversized frames are rejected without crashing', () => {

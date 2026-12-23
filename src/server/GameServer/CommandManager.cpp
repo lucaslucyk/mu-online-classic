@@ -240,6 +240,9 @@ bool CCommandManager::ManagementCore(LPOBJ lpObj, char* message)
 
 	if (this->GetInfoByName(command, &CommandData) == false)
 	{
+		// Without this an unknown or disabled command just vanishes.
+		gNotice.GCNoticeSend(lpObj->Index, 1, "Unknown command: %s", command);
+
 		return false;
 	}
 
