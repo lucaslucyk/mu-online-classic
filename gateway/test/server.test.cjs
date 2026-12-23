@@ -707,6 +707,53 @@ test('a Horn of Uniria collects the zen on the ground near its owner (node build
     srv.disconnect(C.index);
 });
 
+test('skill hotkeys and options survive a reconnect (node build)', async (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-options-'));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const saveDir = path.join(tmp, 'saves');
+    const logDir = path.join(tmp, 'logs');
+    fs.mkdirSync(saveDir);
+    fs.mkdirSync(logDir);
+    const srv = await startServer({ dataDir: path.join(proto.REPO_DIR, 'src', 'server', 'Data'), saveDir, logDir, difficulty: 1 });
+    assert.equal(srv.initResult, 1);
+
+    // The F3 30 options the server sends after the character select.
+    function select(index, name) {
+        const from = srv.frames.length;
+        assert.equal(srv.sendC1(index, proto.characterSelect(name)), 1);
+        const opts = srv.find(index, 0xF3, 0x30, from);
+        assert.equal(opts.length, 1, `one F3 30 options packet for ${name}`);
+        return Array.from(opts[0].payload.slice(4, 19));
+    }
+
+    let A = srv.connect('10.0.0.1');
+    assert.equal(login(srv, A, 'alice'), LOGIN_OK);
+    characterList(srv, A);
+    assert.equal(createCharacter(srv, A, 'HotKeys'), 1);
+    assert.deepEqual(select(A, 'HotKeys'), [...Array(10).fill(0xFF), 0, 0, 0, 0, 0], 'no saved options yet');
+
+    // The client sends its options on the way out (menu exit / character select).
+    const options = [0xFF, 19, 0xFF, 41, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x05, 64, 65, 66, 0x2A];
+    assert.equal(srv.sendC1(A, Uint8Array.of(0xC1, 19, 0xF3, 0x30, ...options)), 1);
+    const optFile = path.join(saveDir, 'option_HotKeys.dat');
+    assert.deepEqual(Array.from(fs.readFileSync(optFile)), options);
+    srv.disconnect(A);
+
+    A = srv.connect('10.0.0.1');
+    assert.equal(login(srv, A, 'alice'), LOGIN_OK);
+    characterList(srv, A);
+    assert.deepEqual(select(A, 'HotKeys'), options, 'the saved options come back');
+    srv.disconnect(A);
+
+    // Deleting the character removes its options too.
+    A = srv.connect('10.0.0.1');
+    assert.equal(login(srv, A, 'alice'), LOGIN_OK);
+    characterList(srv, A);
+    assert.equal(deleteCharacter(srv, A, 'HotKeys'), 1);
+    assert.equal(fs.existsSync(optFile), false, 'option file removed with the character');
+    srv.disconnect(A);
+});
+
 test('/hhstart starts and ends the Happy Hour for everybody (node build)', async (t) => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-hh-'));
     t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

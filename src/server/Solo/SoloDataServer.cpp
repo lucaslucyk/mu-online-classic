@@ -109,6 +109,26 @@ static std::string GetWarehouseFilePath(const char* account)
 	return BuildSavePath("warehouse_", account);
 }
 
+// Per character client options: skill hotkeys (Ctrl+number), Q/W/E items,
+// auto-attack/whisper flags and chat window. Kept apart from char_<name>.dat
+// so the character file layout stays as it is.
+static std::string GetOptionFilePath(const char* name)
+{
+	return BuildSavePath("option_", name);
+}
+
+#pragma pack(push, 1)
+struct SOLO_OPTION_DATA
+{
+	BYTE SkillKey[10];
+	BYTE GameOption;
+	BYTE QKey;
+	BYTE WKey;
+	BYTE EKey;
+	BYTE ChatWindow;
+};
+#pragma pack(pop)
+
 // Writes part1 followed by optional part2. The multiplayer build writes
 // <path>.tmp and renames it over <path>, so a crash mid-write never leaves a
 // truncated save (rename maps to an atomic fs.renameSync on NODEFS).
@@ -743,6 +763,7 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 							deleted = true;
 							std::error_code ec;
 							fs::remove(GetCharacterFilePath(lpSend->name), ec);
+							fs::remove(GetOptionFilePath(lpSend->name), ec);
 							LogAdd(LOG_BLUE, "[SoloDataServer] Character deleted: %s", lpSend->name);
 							if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
 						}
@@ -755,6 +776,7 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 
 						std::error_code ec;
 						fs::remove(GetCharacterFilePath(lpSend->name), ec);
+						fs::remove(GetOptionFilePath(lpSend->name), ec);
 						LogAdd(LOG_BLUE, "[SoloDataServer] Character deleted: %s", lpSend->name);
 						if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
 #endif
@@ -1122,12 +1144,46 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 					pRecv.WKey = 0;
 					pRecv.EKey = 0;
 					pRecv.ChatWindow = 0;
+
+					std::string optPath = GetOptionFilePath(lpSend->name);
+					if (!optPath.empty())
+					{
+						std::ifstream file(optPath, std::ios::binary);
+						SOLO_OPTION_DATA opt;
+						if (file.is_open() && file.read(reinterpret_cast<char*>(&opt), sizeof(opt)))
+						{
+							std::memcpy(pRecv.SkillKey, opt.SkillKey, sizeof(pRecv.SkillKey));
+							pRecv.GameOption = opt.GameOption;
+							pRecv.QKey = opt.QKey;
+							pRecv.WKey = opt.WKey;
+							pRecv.EKey = opt.EKey;
+							pRecv.ChatWindow = opt.ChatWindow;
+						}
+					}
+
 					DGOptionDataRecv(&pRecv);
 					break;
 				}
 
 				case 0x01: // Option data save
 				{
+					auto* lpSave = reinterpret_cast<SDHP_OPTION_DATA_SAVE_SEND*>(lpMsg);
+					SOLO_OPTION_DATA opt;
+					std::memcpy(opt.SkillKey, lpSave->SkillKey, sizeof(opt.SkillKey));
+					opt.GameOption = lpSave->GameOption;
+					opt.QKey = lpSave->QKey;
+					opt.WKey = lpSave->WKey;
+					opt.EKey = lpSave->EKey;
+					opt.ChatWindow = lpSave->ChatWindow;
+
+					// Only for a character on disk: a save racing a delete must not
+					// leave an orphan option file behind.
+					std::error_code ec;
+					std::string charPath = GetCharacterFilePath(lpSave->name);
+					if (!charPath.empty() && fs::exists(charPath, ec) && WriteSaveFile(GetOptionFilePath(lpSave->name), &opt, sizeof(opt)))
+					{
+						if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+					}
 					break;
 				}
 
