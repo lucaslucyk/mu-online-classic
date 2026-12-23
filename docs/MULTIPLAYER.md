@@ -346,6 +346,17 @@ These are in the shared GameServer code and data, so the solo build has them too
   anybody's zen (`UNIRIA_PICKUP_RANGE`, `CCustomPet::UniriaPickupMoney`). Not
   while a window or trade is open. Zen that would pass the zen limit stays on
   the ground.
+- Skill hotkeys (Ctrl+number), the Q/W/E items, auto-attack/whisper flags and
+  the chat window layout are kept per character in `option_<name>.dat` in the
+  saves folder (upstream dropped them). The client sends them only when it
+  leaves the game through the menu (exit, select character, select server), so
+  closing the tab or a server restart keeps the ones from the last menu exit.
+- The chaos machine rate follows items taken out of the box: a rate query with
+  no box change since the last answer is held until the next item move
+  (`CChaosBox::CGChaosMixRateRecv`). Picking an item up asks before the server
+  knows it left, and the client would keep the old rate.
+- A chat command the server does not have answers "Unknown command" instead of
+  doing nothing.
 
 ## Known limits
 
