@@ -767,7 +767,15 @@ test('the chaos machine rate drops again when an item is taken out (node build)'
     fs.mkdirSync(saveDir);
     fs.mkdirSync(logDir);
     fs.writeFileSync(path.join(saveDir, 'GameMaster.txt'), '//Account\tName\tLevel\n"alice"\t"Mixer"\t2\nend\n');
-    const srv = await startServer({ dataDir: path.join(proto.REPO_DIR, 'src', 'server', 'Data'), saveDir, logDir, difficulty: 1 });
+    // A second Chaos Goblin in Lorencia, next to where a new Dark Knight starts (125,125).
+    const dataDir = path.join(tmp, 'Data');
+    fs.cpSync(path.join(proto.REPO_DIR, 'src', 'server', 'Data'), dataDir, { recursive: true });
+    const spots = path.join(dataDir, 'Monster', 'MonsterSetBase.txt');
+    const spotText = fs.readFileSync(spots, 'latin1');
+    const goblinRow = /^238\t3\t0\t180\t103\t1\t.*$/m;
+    assert.match(spotText, goblinRow);
+    fs.writeFileSync(spots, spotText.replace(goblinRow, (row) => `${row}\n238\t0\t0\t127\t125\t1\t// test`), 'latin1');
+    const srv = await startServer({ dataDir, saveDir, logDir, difficulty: 1 });
     assert.equal(srv.initResult, 1);
     const tickSeconds = (s) => { for (let i = 0; i < s * 10; i++) srv.tick(100); };
     const charFile = path.join(saveDir, 'char_Mixer.dat');
@@ -776,7 +784,10 @@ test('the chaos machine rate drops again when an item is taken out (node build)'
     assert.equal(login(srv, A, 'alice'), LOGIN_OK);
     characterList(srv, A);
     assert.equal(createCharacter(srv, A, 'Mixer'), 1);
+    let from = srv.frames.length;
     assert.equal(srv.sendC1(A, proto.characterSelect('Mixer')), 1);
+    const info = srv.find(A, 0xF3, 0x03, from);
+    assert.deepEqual([info[0].payload[4], info[0].payload[5]], [125, 125], 'a new Dark Knight starts at 125,125');
     tickSeconds(3);
     function make(args) {
         const before = fs.existsSync(charFile) ? savedItemSlots(charFile) : [];
@@ -790,17 +801,12 @@ test('the chaos machine rate drops again when an item is taken out (node build)'
     const sword = make('0 0 4 0 0 1 0'); // Kris +4 +4 option: a chaos item mix item
     const bless = make('14 13 0 0 0 0 0');
 
-    // Next to the Chaos Goblin (Noria 180,103); a teleport settles after 100 ms.
-    let from = srv.frames.length;
-    assert.equal(srv.sendC1(A, proto.chat('Mixer', '/gmove Mixer 3 180 105')), 1);
-    await new Promise((r) => setTimeout(r, 300));
-    tickSeconds(3);
     // C2 13 monster viewport: count at 4, 12-byte entries from 5 (index hi/lo, class, .., x, y).
     let goblin = -1;
     for (const d of srv.framesFor(A, from).filter((f) => f && f.head === 0x13)) {
         const p = Buffer.from(d.payload);
         for (let i = 0, o = 5; i < p[4]; i++, o += 12) {
-            if (p[o + 2] === 238 && p[o + 6] === 180 && p[o + 7] === 103) goblin = ((p[o] & 0x7F) << 8) | p[o + 1];
+            if (p[o + 2] === 238 && p[o + 6] === 127 && p[o + 7] === 125) goblin = ((p[o] & 0x7F) << 8) | p[o + 1];
         }
     }
     assert.ok(goblin > 0, 'the Chaos Goblin is in the viewport');
