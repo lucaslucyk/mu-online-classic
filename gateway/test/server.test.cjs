@@ -754,6 +754,110 @@ test('skill hotkeys and options survive a reconnect (node build)', async (t) => 
     srv.disconnect(A);
 });
 
+test('the chaos machine rate drops again when an item is taken out (node build)', async (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-chaosrate-'));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const saveDir = path.join(tmp, 'saves');
+    const logDir = path.join(tmp, 'logs');
+    fs.mkdirSync(saveDir);
+    fs.mkdirSync(logDir);
+    fs.writeFileSync(path.join(saveDir, 'GameMaster.txt'), '//Account\tName\tLevel\n"alice"\t"Mixer"\t2\nend\n');
+    const srv = await startServer({ dataDir: path.join(proto.REPO_DIR, 'src', 'server', 'Data'), saveDir, logDir, difficulty: 1 });
+    assert.equal(srv.initResult, 1);
+    const tickSeconds = (s) => { for (let i = 0; i < s * 10; i++) srv.tick(100); };
+    const charFile = path.join(saveDir, 'char_Mixer.dat');
+
+    const A = srv.connect('10.0.0.1');
+    assert.equal(login(srv, A, 'alice'), LOGIN_OK);
+    characterList(srv, A);
+    assert.equal(createCharacter(srv, A, 'Mixer'), 1);
+    assert.equal(srv.sendC1(A, proto.characterSelect('Mixer')), 1);
+    tickSeconds(3);
+    function make(args) {
+        const before = fs.existsSync(charFile) ? savedItemSlots(charFile) : [];
+        assert.equal(srv.sendC1(A, proto.chat('Mixer', `/make ${args}`)), 1);
+        srv.M._SoloServer_SaveAll();
+        const added = savedItemSlots(charFile).filter((x) => !before.includes(x));
+        assert.equal(added.length, 1, `/make ${args} adds one item`);
+        return added[0];
+    }
+    const chaos = make('12 15 0 0 0 0 0');
+    const sword = make('0 0 4 0 0 1 0'); // Kris +4 +4 option: a chaos item mix item
+    const bless = make('14 13 0 0 0 0 0');
+
+    // Next to the Chaos Goblin (Noria 180,103); a teleport settles after 100 ms.
+    let from = srv.frames.length;
+    assert.equal(srv.sendC1(A, proto.chat('Mixer', '/gmove Mixer 3 180 105')), 1);
+    await new Promise((r) => setTimeout(r, 300));
+    tickSeconds(3);
+    // C2 13 monster viewport: count at 4, 12-byte entries from 5 (index hi/lo, class, .., x, y).
+    let goblin = -1;
+    for (const d of srv.framesFor(A, from).filter((f) => f && f.head === 0x13)) {
+        const p = Buffer.from(d.payload);
+        for (let i = 0, o = 5; i < p[4]; i++, o += 12) {
+            if (p[o + 2] === 238 && p[o + 6] === 180 && p[o + 7] === 103) goblin = ((p[o] & 0x7F) << 8) | p[o + 1];
+        }
+    }
+    assert.ok(goblin > 0, 'the Chaos Goblin is in the viewport');
+    from = srv.frames.length;
+    assert.equal(srv.sendC1(A, Uint8Array.of(0xC1, 5, 0x30, goblin >> 8, goblin & 0xFF)), 1);
+    assert.ok(srv.framesFor(A, from).some((d) => d && d.head === 0x30 && d.payload[3] === 3), 'the chaos machine opens');
+
+    const INVENTORY = 0, CHAOS = 3;
+    function move(srcFlag, srcSlot, dstFlag, dstSlot) {
+        const pkt = new Uint8Array(14); pkt[0] = 0xC1; pkt[1] = 14; pkt[2] = 0x24;
+        pkt[3] = srcFlag; pkt[4] = srcSlot; pkt[12] = dstFlag; pkt[13] = dstSlot;
+        const at = srv.frames.length;
+        assert.equal(srv.sendC1(A, pkt), 1);
+        const reply = srv.framesFor(A, at).filter((d) => d && d.head === 0x24);
+        assert.ok(reply.length >= 1 && reply[0].payload[3] !== 0xFF, `move ${srcFlag}:${srcSlot} -> ${dstFlag}:${dstSlot}`);
+        return at;
+    }
+    // C1 0C 88: rate u32 at 4, money u32 at 8.
+    const rates = (at) => srv.framesFor(A, at).filter((d) => d && d.head === 0x88).map((d) => Buffer.from(d.payload).readUInt32LE(4));
+    function query() {
+        const at = srv.frames.length;
+        assert.equal(srv.sendC1(A, Uint8Array.of(0xC1, 8, 0x88, 0, 1, 0, 0, 0)), 1); // CHAOS_MIX_CHAOS_ITEM
+        return at;
+    }
+
+    // Each item the client puts in is answered at once (the move came first).
+    move(INVENTORY, chaos, CHAOS, 2);
+    move(INVENTORY, sword, CHAOS, 0);
+    let at = query();
+    const withSword = rates(at);
+    assert.equal(withSword.length, 1, 'answered right after a move');
+    assert.ok(withSword[0] > 0, `Chaos + Kris +4 has a rate (${withSword[0]})`);
+    move(INVENTORY, bless, CHAOS, 4);
+    at = query();
+    const withBless = rates(at);
+    assert.equal(withBless.length, 1);
+    assert.ok(withBless[0] >= withSword[0]);
+
+    // Picking the Kris up asks while the server still has it: held, then answered
+    // after the move out, with the rate of the box without it.
+    at = query();
+    assert.deepEqual(rates(at), [], 'a query with no box change waits');
+    move(CHAOS, 0, INVENTORY, sword);
+    assert.deepEqual(rates(at), [0], 'the answer after the move has no Kris: no chaos item mix');
+    at = query();
+    assert.deepEqual(rates(at), [], 'the next pickup query waits again');
+
+    // Putting it back answers the held query with the full box, and the client's
+    // next query (its grid changed again) is answered at once.
+    move(INVENTORY, sword, CHAOS, 0);
+    assert.deepEqual(rates(at), withBless);
+    at = query();
+    assert.deepEqual(rates(at), withBless);
+
+    // Closing and opening the machine again starts fresh.
+    assert.equal(srv.sendC1(A, Uint8Array.of(0xC1, 3, 0x87)), 1);
+    assert.equal(srv.sendC1(A, Uint8Array.of(0xC1, 5, 0x30, goblin >> 8, goblin & 0xFF)), 1);
+    at = query();
+    assert.equal(rates(at).length, 1, 'the first query after opening is answered');
+    srv.disconnect(A);
+});
+
 test('/hhstart starts and ends the Happy Hour for everybody (node build)', async (t) => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-hh-'));
     t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

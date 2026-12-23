@@ -521,6 +521,10 @@ struct OBJECTSTRUCT
 	int ChaosMoney;
 	int ChaosSuccessRate;
 	int ChaosLock;
+	bool ChaosRateEvent; // a chaos box change since the last 0x88 rate answer
+	bool ChaosRateHeld; // a 0x88 rate query waiting for the next box change
+	int ChaosRateHeldType;
+	DWORD ChaosRateHeldTick;
 	DWORD Option;
 	bool HaveWeaponInHand;
 	int LoadWarehouse;

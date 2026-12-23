@@ -147,6 +147,8 @@ void CChaosBox::CGChaosMixCloseRecv(int aIndex)
 
 	lpObj->IsChaosMixCompleted = false;
 
+	this->ChaosRateReset(aIndex);
+
 	PBMSG_HEAD pMsg;
 
 	pMsg.set(0x87, sizeof(pMsg));
@@ -272,7 +274,40 @@ void CChaosBox::GCChaosMixSend(int aIndex, BYTE result, CItem* lpItem)
 	gObj[aIndex].ChaosLock = false;
 }
 
+// The client asks for the rate (0x88) whenever its chaos box grid changes.
+// Picking an item up takes it off that grid before any packet is sent, so the
+// query arrives while the item is still in the box here: the answer would be
+// the old rate, and the client keeps it because its grid does not change when
+// the item is put down in the inventory. A query with no box change since the
+// last answer is therefore held, and answered right after the next item move.
 void CChaosBox::CGChaosMixRateRecv(PMSG_CHAOS_MIX_RATE_RECV* lpMsg, int aIndex)
+{
+	if (OBJECT_USER_RANGE(aIndex) == 0)
+	{
+		return;
+	}
+
+	LPOBJ lpObj = &gObj[aIndex];
+
+	if (lpObj->ChaosRateEvent == 0)
+	{
+		lpObj->ChaosRateHeld = 1;
+
+		lpObj->ChaosRateHeldType = lpMsg->type;
+
+		lpObj->ChaosRateHeldTick = GetTickCount();
+
+		return;
+	}
+
+	lpObj->ChaosRateEvent = 0;
+
+	lpObj->ChaosRateHeld = 0;
+
+	this->GCChaosMixRateSend(aIndex, lpMsg->type);
+}
+
+void CChaosBox::GCChaosMixRateSend(int aIndex, int type)
 {
 	PMSG_CHAOS_MIX_RATE_SEND pMsg;
 
@@ -282,9 +317,53 @@ void CChaosBox::CGChaosMixRateRecv(PMSG_CHAOS_MIX_RATE_RECV* lpMsg, int aIndex)
 
 	pMsg.money = 0;
 
-	this->GetChaosMixRateAndMoney(aIndex, lpMsg->type, pMsg.rate, pMsg.money);
+	this->GetChaosMixRateAndMoney(aIndex, type, pMsg.rate, pMsg.money);
 
 	DataSend(aIndex, (BYTE*)&pMsg, pMsg.header.size);
+}
+
+void CChaosBox::ChaosRateReset(int aIndex)
+{
+	if (OBJECT_USER_RANGE(aIndex) == 0)
+	{
+		return;
+	}
+
+	gObj[aIndex].ChaosRateEvent = 1;
+
+	gObj[aIndex].ChaosRateHeld = 0;
+}
+
+// Called after a chaos box item move (its 0x24 reply already sent) or a mix.
+// `removed` is an item moved from the box to the inventory: the client grid is
+// then what it was at the held query, so the client takes the held answer and
+// asks nothing more. Any other change makes the client ask again, so the next
+// query is answered at once. The client drops an answer older than 5 s and
+// asks again, so a query held that long leaves the next one free as well.
+void CChaosBox::ChaosRateBoxChanged(int aIndex, bool removed)
+{
+	if (OBJECT_USER_RANGE(aIndex) == 0)
+	{
+		return;
+	}
+
+	LPOBJ lpObj = &gObj[aIndex];
+
+	lpObj->ChaosRateEvent = 1;
+
+	if (lpObj->ChaosRateHeld == 0)
+	{
+		return;
+	}
+
+	lpObj->ChaosRateHeld = 0;
+
+	this->GCChaosMixRateSend(aIndex, lpObj->ChaosRateHeldType);
+
+	if (removed != 0 && (GetTickCount() - lpObj->ChaosRateHeldTick) < 4000)
+	{
+		lpObj->ChaosRateEvent = 0;
+	}
 }
 
 bool CChaosBox::GetChaosMixRateAndMoney(int aIndex, int type, DWORD& rate, DWORD& money)

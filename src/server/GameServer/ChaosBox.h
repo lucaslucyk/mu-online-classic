@@ -78,6 +78,9 @@ public:
 	void GCChaosMixSend(int aIndex, BYTE result, CItem* lpItem);
 
 	void CGChaosMixRateRecv(PMSG_CHAOS_MIX_RATE_RECV* lpMsg, int aIndex);
+	void GCChaosMixRateSend(int aIndex, int type);
+	void ChaosRateReset(int aIndex);
+	void ChaosRateBoxChanged(int aIndex, bool removed);
 
 	bool GetChaosMixRateAndMoney(int aIndex, int type, DWORD& rate, DWORD& money);
 

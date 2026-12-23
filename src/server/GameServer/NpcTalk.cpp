@@ -172,6 +172,8 @@ void CNpcTalk::NpcChaosGoblin(LPOBJ lpNpc, LPOBJ lpObj)
 	lpObj->Interface.type = INTERFACE_CHAOS_BOX;
 	lpObj->Interface.state = 0;
 
+	gChaosBox.ChaosRateReset(lpObj->Index);
+
 	PMSG_NPC_TALK_SEND pMsg;
 
 	pMsg.header.setE(0x30, sizeof(pMsg));

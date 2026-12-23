@@ -158,7 +158,23 @@ void ProtocolCore(BYTE head, BYTE* lpMsg, int size, int aIndex, int encrypt, int
 
 		case 0x24:
 		{
-			gItemManager.CGItemMoveRecv((PMSG_ITEM_MOVE_RECV*)lpMsg, aIndex);
+			PMSG_ITEM_MOVE_RECV* lpMove = (PMSG_ITEM_MOVE_RECV*)lpMsg;
+
+			// Chaos box flags as CGItemMoveRecv reads them (3, 5..20).
+			bool chaosSource = lpMove->SourceFlag == 3 || (lpMove->SourceFlag >= 5 && lpMove->SourceFlag <= 20);
+
+			bool chaosTarget = lpMove->TargetFlag == 3 || (lpMove->TargetFlag >= 5 && lpMove->TargetFlag <= 20);
+
+			bool chaosItem = chaosSource && OBJECT_USER_RANGE(aIndex) != 0 && CHAOS_BOX_RANGE(lpMove->SourceSlot) != 0 && gObj[aIndex].ChaosBox != 0 && gObj[aIndex].ChaosBox[lpMove->SourceSlot].IsItem() != 0;
+
+			gItemManager.CGItemMoveRecv(lpMove, aIndex);
+
+			if (chaosSource || chaosTarget)
+			{
+				bool removed = chaosItem && lpMove->TargetFlag == 0 && gObj[aIndex].ChaosBox[lpMove->SourceSlot].IsItem() == 0;
+
+				gChaosBox.ChaosRateBoxChanged(aIndex, removed);
+			}
 
 			break;
 		}
@@ -370,6 +386,8 @@ void ProtocolCore(BYTE head, BYTE* lpMsg, int size, int aIndex, int encrypt, int
 		case 0x86:
 		{
 			gChaosBox.CGChaosMixRecv((PMSG_CHAOS_MIX_RECV*)lpMsg, aIndex);
+
+			gChaosBox.ChaosRateBoxChanged(aIndex, false);
 
 			break;
 		}

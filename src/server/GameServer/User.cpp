@@ -474,6 +474,14 @@ void gObjCharZeroSet(int aIndex)
 
 	lpObj->ChaosLock = 0;
 
+	lpObj->ChaosRateEvent = 1;
+
+	lpObj->ChaosRateHeld = 0;
+
+	lpObj->ChaosRateHeldType = 0;
+
+	lpObj->ChaosRateHeldTick = 0;
+
 	lpObj->Option = 3;
 
 	lpObj->IsInBattleGround = 0;
