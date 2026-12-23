@@ -299,28 +299,28 @@ TransformationRing6=41
 ; Jewel Settings
 ;==================================================
 ; Jewel of Soul (+7/+8/+9) upgrade success rate
-JewelOfSoulSuccessRate_AL0=70
-JewelOfSoulSuccessRate_AL1=70
-JewelOfSoulSuccessRate_AL2=70
-JewelOfSoulSuccessRate_AL3=70
+JewelOfSoulSuccessRate_AL0=65
+JewelOfSoulSuccessRate_AL1=65
+JewelOfSoulSuccessRate_AL2=65
+JewelOfSoulSuccessRate_AL3=65
 
 ; Additional Jewel of Soul rate when item has Luck
-JewelOfSoulAddLuckRate_AL0=15
-JewelOfSoulAddLuckRate_AL1=15
-JewelOfSoulAddLuckRate_AL2=15
-JewelOfSoulAddLuckRate_AL3=15
+JewelOfSoulAddLuckRate_AL0=20
+JewelOfSoulAddLuckRate_AL1=20
+JewelOfSoulAddLuckRate_AL2=20
+JewelOfSoulAddLuckRate_AL3=20
 
 ; Jewel of Life upgrade success rate
-JewelOfLifeSuccessRate_AL0=70
-JewelOfLifeSuccessRate_AL1=70
-JewelOfLifeSuccessRate_AL2=70
-JewelOfLifeSuccessRate_AL3=70
+JewelOfLifeSuccessRate_AL0=65
+JewelOfLifeSuccessRate_AL1=65
+JewelOfLifeSuccessRate_AL2=65
+JewelOfLifeSuccessRate_AL3=65
 
 ; Additional Jewel of Life rate when item has Luck
-JewelOfLifeAddLuckRate_AL0=15
-JewelOfLifeAddLuckRate_AL1=15
-JewelOfLifeAddLuckRate_AL2=15
-JewelOfLifeAddLuckRate_AL3=15
+JewelOfLifeAddLuckRate_AL0=20
+JewelOfLifeAddLuckRate_AL1=20
+JewelOfLifeAddLuckRate_AL2=20
+JewelOfLifeAddLuckRate_AL3=20
 
 ;==================================================
 ; Fruit Settings
