@@ -120,87 +120,6 @@ static std::string GetOptionFilePath(const char* name)
 	return BuildSavePath("option_", name);
 }
 
-// Golden Archer event data per account: Rena/Stone counts, the lucky number
-// not registered yet, and the registered ones (13 bytes each) after the head.
-static std::string GetArcherFilePath(const char* account)
-{
-	return BuildSavePath("archer_", account);
-}
-
-#define SOLO_ARCHER_MAX_REGISTERED 1000
-
-#pragma pack(push, 1)
-struct SOLO_ARCHER_DATA
-{
-	int count[GOLDEN_ARCHER_MAX_COINS];
-	char LuckyNumber[13];
-	int registered;
-};
-#pragma pack(pop)
-
-struct SoloArcherRecord
-{
-	SOLO_ARCHER_DATA data;
-	std::vector<std::string> registered;
-};
-
-static void LoadArcherRecord(const std::string& path, SoloArcherRecord& rec)
-{
-	std::memset(&rec.data, 0, sizeof(rec.data));
-	rec.registered.clear();
-	if (path.empty())
-	{
-		return;
-	}
-	std::ifstream file(path, std::ios::binary);
-	if (!file.is_open() || !file.read(reinterpret_cast<char*>(&rec.data), sizeof(rec.data)))
-	{
-		std::memset(&rec.data, 0, sizeof(rec.data));
-		return;
-	}
-	rec.data.LuckyNumber[12] = 0;
-	int n = rec.data.registered;
-	n = (n < 0) ? 0 : ((n > SOLO_ARCHER_MAX_REGISTERED) ? SOLO_ARCHER_MAX_REGISTERED : n);
-	char number[13];
-	for (int i = 0; i < n && file.read(number, sizeof(number)); ++i)
-	{
-		number[12] = 0;
-		rec.registered.push_back(number);
-	}
-	rec.data.registered = (int)rec.registered.size();
-}
-
-static bool SaveArcherRecord(const std::string& path, SoloArcherRecord& rec)
-{
-	while (rec.registered.size() > SOLO_ARCHER_MAX_REGISTERED)
-	{
-		rec.registered.erase(rec.registered.begin());
-	}
-	rec.data.registered = (int)rec.registered.size();
-	std::string tail(rec.registered.size() * 13, '\0');
-	for (size_t i = 0; i < rec.registered.size(); ++i)
-	{
-		std::memcpy(&tail[i * 13], rec.registered[i].c_str(), (std::min)(rec.registered[i].size(), (size_t)12));
-	}
-	return WriteSaveFile(path, &rec.data, sizeof(rec.data), tail.data(), tail.size());
-}
-
-// Accounts with a Golden Archer file, read from the save folder names.
-static std::vector<std::string> ListArcherAccounts()
-{
-	std::vector<std::string> out;
-	std::error_code ec;
-	for (fs::directory_iterator it(g_SaveDirectory, ec), end; !ec && it != end; it.increment(ec))
-	{
-		std::string file = it->path().filename().string();
-		if (file.size() > 12 && file.compare(0, 7, "archer_") == 0 && file.compare(file.size() - 4, 4, ".dat") == 0)
-		{
-			out.push_back(file.substr(7, file.size() - 11));
-		}
-	}
-	return out;
-}
-
 #pragma pack(push, 1)
 struct SOLO_OPTION_DATA
 {
@@ -339,6 +258,87 @@ static bool AccountIsOnline(const char* account, int exceptIndex)
 static const DWORD kItemSerialReserveBlock = 1000;
 static DWORD g_ItemSerialLast = 0;
 static DWORD g_ItemSerialReserved = 0;
+
+// Golden Archer event data per account: Rena/Stone counts, the lucky number
+// not registered yet, and the registered ones (13 bytes each) after the head.
+static std::string GetArcherFilePath(const char* account)
+{
+	return BuildSavePath("archer_", account);
+}
+
+#define SOLO_ARCHER_MAX_REGISTERED 1000
+
+#pragma pack(push, 1)
+struct SOLO_ARCHER_DATA
+{
+	int count[GOLDEN_ARCHER_MAX_COINS];
+	char LuckyNumber[13];
+	int registered;
+};
+#pragma pack(pop)
+
+struct SoloArcherRecord
+{
+	SOLO_ARCHER_DATA data;
+	std::vector<std::string> registered;
+};
+
+static void LoadArcherRecord(const std::string& path, SoloArcherRecord& rec)
+{
+	std::memset(&rec.data, 0, sizeof(rec.data));
+	rec.registered.clear();
+	if (path.empty())
+	{
+		return;
+	}
+	std::ifstream file(path, std::ios::binary);
+	if (!file.is_open() || !file.read(reinterpret_cast<char*>(&rec.data), sizeof(rec.data)))
+	{
+		std::memset(&rec.data, 0, sizeof(rec.data));
+		return;
+	}
+	rec.data.LuckyNumber[12] = 0;
+	int n = rec.data.registered;
+	n = (n < 0) ? 0 : ((n > SOLO_ARCHER_MAX_REGISTERED) ? SOLO_ARCHER_MAX_REGISTERED : n);
+	char number[13];
+	for (int i = 0; i < n && file.read(number, sizeof(number)); ++i)
+	{
+		number[12] = 0;
+		rec.registered.push_back(number);
+	}
+	rec.data.registered = (int)rec.registered.size();
+}
+
+static bool SaveArcherRecord(const std::string& path, SoloArcherRecord& rec)
+{
+	while (rec.registered.size() > SOLO_ARCHER_MAX_REGISTERED)
+	{
+		rec.registered.erase(rec.registered.begin());
+	}
+	rec.data.registered = (int)rec.registered.size();
+	std::string tail(rec.registered.size() * 13, '\0');
+	for (size_t i = 0; i < rec.registered.size(); ++i)
+	{
+		std::memcpy(&tail[i * 13], rec.registered[i].c_str(), (std::min)(rec.registered[i].size(), (size_t)12));
+	}
+	return WriteSaveFile(path, &rec.data, sizeof(rec.data), tail.data(), tail.size());
+}
+
+// Accounts with a Golden Archer file, read from the save folder names.
+static std::vector<std::string> ListArcherAccounts()
+{
+	std::vector<std::string> out;
+	std::error_code ec;
+	for (fs::directory_iterator it(g_SaveDirectory, ec), end; !ec && it != end; it.increment(ec))
+	{
+		std::string file = it->path().filename().string();
+		if (file.size() > 12 && file.compare(0, 7, "archer_") == 0 && file.compare(file.size() - 4, 4, ".dat") == 0)
+		{
+			out.push_back(file.substr(7, file.size() - 11));
+		}
+	}
+	return out;
+}
 
 static std::string GetItemSerialFilePath()
 {
