@@ -887,12 +887,14 @@ test('the Golden Archer keeps the registered Renas (node build)', async (t) => {
     function enter(create) {
         const index = srv.connect('10.0.0.1');
         assert.equal(login(srv, index, 'alice'), LOGIN_OK);
+        let from = srv.frames.length;
         characterList(srv, index);
-        if (create) assert.equal(createCharacter(srv, index, 'Archer'), 1);
-        const from = srv.frames.length;
-        assert.equal(srv.sendC1(index, proto.characterSelect('Archer')), 1);
-        // C1 97 00 (exchange settings) turns on the client's Golden Archer window.
+        // The values load with the character list; their C1 97 00 (exchange
+        // settings) turns on the client's Golden Archer window.
         assert.equal(srv.find(index, 0x97, 0x00, from).length, 1, 'the Golden Archer settings reach the client');
+        if (create) assert.equal(createCharacter(srv, index, 'Archer'), 1);
+        from = srv.frames.length;
+        assert.equal(srv.sendC1(index, proto.characterSelect('Archer')), 1);
         tickSeconds(3);
         return { index, from };
     }
