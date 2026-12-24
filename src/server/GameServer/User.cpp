@@ -482,6 +482,12 @@ void gObjCharZeroSet(int aIndex)
 
 	lpObj->ChaosRateHeldTick = 0;
 
+	memset(lpObj->ArcherCoinCount, 0, sizeof(lpObj->ArcherCoinCount));
+
+	memset(lpObj->ArcherLuckyNumber, 0, sizeof(lpObj->ArcherLuckyNumber));
+
+	lpObj->RegisteredLuckyNumbers.clear();
+
 	lpObj->Option = 3;
 
 	lpObj->IsInBattleGround = 0;

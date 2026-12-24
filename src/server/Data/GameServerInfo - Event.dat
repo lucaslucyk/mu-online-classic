@@ -57,13 +57,15 @@ RenaExchangeRequired4=500
 ; Required Stones to exchange for VIP
 ; Use 0 to disable the button
 ; VipTime is in hours
-StoneExchangeRequiredVIP1=100
+; Disabled: the multiplayer server has no account levels (VIP), so the
+; exchange took the stones and gave nothing.
+StoneExchangeRequiredVIP1=0
 StoneExchangeVIPTime1=1
 
-StoneExchangeRequiredVIP2=250
+StoneExchangeRequiredVIP2=0
 StoneExchangeVIPTime2=1
 
-StoneExchangeRequiredVIP3=500
+StoneExchangeRequiredVIP3=0
 StoneExchangeVIPTime3=1
 
 ; Required Stones to exchange for Lucky Number

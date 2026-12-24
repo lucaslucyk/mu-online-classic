@@ -869,6 +869,77 @@ test('the chaos machine rate drops again when an item is taken out (node build)'
     srv.disconnect(A);
 });
 
+test('the Golden Archer keeps the registered Renas (node build)', async (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-archer-'));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const saveDir = path.join(tmp, 'saves');
+    const logDir = path.join(tmp, 'logs');
+    fs.mkdirSync(saveDir);
+    fs.mkdirSync(logDir);
+    fs.writeFileSync(path.join(saveDir, 'GameMaster.txt'), '//Account\tName\tLevel\n"alice"\t"Archer"\t2\nend\n');
+    const srv = await startServer({ dataDir: path.join(proto.REPO_DIR, 'src', 'server', 'Data'), saveDir, logDir, difficulty: 1 });
+    assert.equal(srv.initResult, 1);
+    const tickSeconds = (s) => { for (let i = 0; i < s * 10; i++) srv.tick(100); };
+    const charFile = path.join(saveDir, 'char_Archer.dat');
+    const archerFile = path.join(saveDir, 'archer_alice.dat');
+
+    // Logs in and returns { index, from } (frames from the character select on).
+    function enter(create) {
+        const index = srv.connect('10.0.0.1');
+        assert.equal(login(srv, index, 'alice'), LOGIN_OK);
+        characterList(srv, index);
+        if (create) assert.equal(createCharacter(srv, index, 'Archer'), 1);
+        const from = srv.frames.length;
+        assert.equal(srv.sendC1(index, proto.characterSelect('Archer')), 1);
+        // C1 97 00 (exchange settings) turns on the client's Golden Archer window.
+        assert.equal(srv.find(index, 0x97, 0x00, from).length, 1, 'the Golden Archer settings reach the client');
+        tickSeconds(3);
+        return { index, from };
+    }
+    // Opens the Golden Archer next to the Lorencia start (130,127) and returns its C1 94.
+    function talk(A) {
+        let archer = -1;
+        for (const d of srv.framesFor(A.index, A.from).filter((f) => f && f.head === 0x13)) {
+            const p = Buffer.from(d.payload);
+            for (let i = 0, o = 5; i < p[4]; i++, o += 12) {
+                if (p[o + 2] === 236 && p[o + 6] === 130 && p[o + 7] === 127) archer = ((p[o] & 0x7F) << 8) | p[o + 1];
+            }
+        }
+        assert.ok(archer > 0, 'the Golden Archer is in the viewport');
+        const at = srv.frames.length;
+        assert.equal(srv.sendC1(A.index, Uint8Array.of(0xC1, 5, 0x30, archer >> 8, archer & 0xFF)), 1);
+        const open = srv.framesFor(A.index, at).filter((d) => d && d.head === 0x94);
+        assert.equal(open.length, 1, 'the Golden Archer window opens');
+        return Buffer.from(open[0].payload);
+    }
+    function register(A) {
+        const at = srv.frames.length;
+        assert.equal(srv.sendC1(A.index, Uint8Array.of(0xC1, 4, 0x95, 0)), 1); // Rena collector
+        const r = srv.framesFor(A.index, at).filter((d) => d && d.head === 0x95);
+        assert.equal(r.length, 1, 'C1 95 register answer');
+        return Buffer.from(r[0].payload).readInt16LE(4);
+    }
+
+    let A = enter(true);
+    for (let i = 0; i < 2; i++) {
+        assert.equal(srv.sendC1(A.index, proto.chat('Archer', '/make 14 21 0 0 0 0 0')), 1); // Rena
+    }
+    let open = talk(A);
+    assert.equal(open[3], 0, 'Lorencia: Rena collector');
+    assert.equal(open.readInt16LE(4), 0);
+    assert.equal(register(A), 1);
+    assert.equal(register(A), 2);
+    assert.equal(register(A), -1, 'no Rena left');
+    assert.equal(fs.readFileSync(archerFile).readInt32LE(0), 2, 'the Rena count is saved');
+    srv.M._SoloServer_SaveAll();
+    srv.disconnect(A.index);
+
+    A = enter(false);
+    open = talk(A);
+    assert.equal(open.readInt16LE(4), 2, 'the Renas survive a relog');
+    srv.disconnect(A.index);
+});
+
 test('/hhstart starts and ends the Happy Hour for everybody (node build)', async (t) => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-hh-'));
     t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

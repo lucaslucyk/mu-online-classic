@@ -9,11 +9,14 @@
 #include "Log.h"
 #include "Util.h"
 #include "User.h"
+#include "GoldenArcher.h"
+#include "GoldenArcherBingo.h"
 #if SOLO_MULTIPLAYER
 #include "SoloTransport.h"
 #endif
 
 #include <vector>
+#include <algorithm>
 #include <string>
 #include <fstream>
 #include <filesystem>
@@ -115,6 +118,87 @@ static std::string GetWarehouseFilePath(const char* account)
 static std::string GetOptionFilePath(const char* name)
 {
 	return BuildSavePath("option_", name);
+}
+
+// Golden Archer event data per account: Rena/Stone counts, the lucky number
+// not registered yet, and the registered ones (13 bytes each) after the head.
+static std::string GetArcherFilePath(const char* account)
+{
+	return BuildSavePath("archer_", account);
+}
+
+#define SOLO_ARCHER_MAX_REGISTERED 1000
+
+#pragma pack(push, 1)
+struct SOLO_ARCHER_DATA
+{
+	int count[GOLDEN_ARCHER_MAX_COINS];
+	char LuckyNumber[13];
+	int registered;
+};
+#pragma pack(pop)
+
+struct SoloArcherRecord
+{
+	SOLO_ARCHER_DATA data;
+	std::vector<std::string> registered;
+};
+
+static void LoadArcherRecord(const std::string& path, SoloArcherRecord& rec)
+{
+	std::memset(&rec.data, 0, sizeof(rec.data));
+	rec.registered.clear();
+	if (path.empty())
+	{
+		return;
+	}
+	std::ifstream file(path, std::ios::binary);
+	if (!file.is_open() || !file.read(reinterpret_cast<char*>(&rec.data), sizeof(rec.data)))
+	{
+		std::memset(&rec.data, 0, sizeof(rec.data));
+		return;
+	}
+	rec.data.LuckyNumber[12] = 0;
+	int n = rec.data.registered;
+	n = (n < 0) ? 0 : ((n > SOLO_ARCHER_MAX_REGISTERED) ? SOLO_ARCHER_MAX_REGISTERED : n);
+	char number[13];
+	for (int i = 0; i < n && file.read(number, sizeof(number)); ++i)
+	{
+		number[12] = 0;
+		rec.registered.push_back(number);
+	}
+	rec.data.registered = (int)rec.registered.size();
+}
+
+static bool SaveArcherRecord(const std::string& path, SoloArcherRecord& rec)
+{
+	while (rec.registered.size() > SOLO_ARCHER_MAX_REGISTERED)
+	{
+		rec.registered.erase(rec.registered.begin());
+	}
+	rec.data.registered = (int)rec.registered.size();
+	std::string tail(rec.registered.size() * 13, '\0');
+	for (size_t i = 0; i < rec.registered.size(); ++i)
+	{
+		std::memcpy(&tail[i * 13], rec.registered[i].c_str(), (std::min)(rec.registered[i].size(), (size_t)12));
+	}
+	return WriteSaveFile(path, &rec.data, sizeof(rec.data), tail.data(), tail.size());
+}
+
+// Accounts with a Golden Archer file, read from the save folder names.
+static std::vector<std::string> ListArcherAccounts()
+{
+	std::vector<std::string> out;
+	std::error_code ec;
+	for (fs::directory_iterator it(g_SaveDirectory, ec), end; !ec && it != end; it.increment(ec))
+	{
+		std::string file = it->path().filename().string();
+		if (file.size() > 12 && file.compare(0, 7, "archer_") == 0 && file.compare(file.size() - 4, 4, ".dat") == 0)
+		{
+			out.push_back(file.substr(7, file.size() - 11));
+		}
+	}
+	return out;
 }
 
 #pragma pack(push, 1)
@@ -1225,6 +1309,159 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 						LogAdd(LOG_BLUE, "[SoloDataServer] Saved GrandReset info for %s: Reset=%d, GrandReset=%d", lpSave->name, ext.Reset, ext.GrandReset);
 						if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
 					}
+					break;
+				}
+			}
+			break;
+		}
+
+		case 0x04: // Golden Archer (GoldenArcher.cpp) and its Bingo (GoldenArcherBingo.cpp)
+		{
+			switch (subhead)
+			{
+				case 0x00: // Values load, on every character load. The reply also
+				{          // switches the client to its Golden Archer window.
+					auto* lpSend = reinterpret_cast<SDHP_GOLDEN_ARCHER_GET_VALUES_SEND*>(lpMsg);
+					SoloArcherRecord rec;
+					LoadArcherRecord(GetArcherFilePath(lpSend->account), rec);
+
+					size_t size = sizeof(SDHP_GOLDEN_ARCHER_GET_VALUES_RECV) + rec.registered.size() * sizeof(LUCKY_NUMBERS_REGISTERED);
+					std::vector<BYTE> buf(size, 0);
+					auto* pRecv = reinterpret_cast<SDHP_GOLDEN_ARCHER_GET_VALUES_RECV*>(buf.data());
+					pRecv->header.set(0x04, 0x00, (WORD)size);
+					pRecv->index = lpSend->index;
+					std::memcpy(pRecv->account, lpSend->account, sizeof(pRecv->account));
+					std::memcpy(pRecv->count, rec.data.count, sizeof(pRecv->count));
+					std::memcpy(pRecv->LuckyNumber, rec.data.LuckyNumber, sizeof(pRecv->LuckyNumber));
+					pRecv->registered = (int)rec.registered.size();
+					auto* lpList = reinterpret_cast<LUCKY_NUMBERS_REGISTERED*>(buf.data() + sizeof(SDHP_GOLDEN_ARCHER_GET_VALUES_RECV));
+					for (size_t i = 0; i < rec.registered.size(); ++i)
+					{
+						std::memcpy(lpList[i].LuckyNumber, rec.registered[i].c_str(), (std::min)(rec.registered[i].size(), (size_t)12));
+					}
+					gGoldenArcher.DGGoldenArcherGetValuesRecv(pRecv);
+					break;
+				}
+
+				case 0x01: // Rena / Stone counts save (no answer)
+				{
+					auto* lpSave = reinterpret_cast<SDHP_GOLDEN_ARCHER_SAVE_COIN_SEND*>(lpMsg);
+					std::string path = GetArcherFilePath(lpSave->account);
+					SoloArcherRecord rec;
+					LoadArcherRecord(path, rec);
+					std::memcpy(rec.data.count, lpSave->count, sizeof(rec.data.count));
+					if (SaveArcherRecord(path, rec) && g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+					break;
+				}
+
+				case 0x02: // Current (unregistered) lucky number save (no answer)
+				{
+					auto* lpSave = reinterpret_cast<SDHP_GOLDEN_ARCHER_SAVE_LUCKY_NUMBER_SEND*>(lpMsg);
+					std::string path = GetArcherFilePath(lpSave->account);
+					SoloArcherRecord rec;
+					LoadArcherRecord(path, rec);
+					std::memcpy(rec.data.LuckyNumber, lpSave->LuckyNumber, sizeof(rec.data.LuckyNumber));
+					rec.data.LuckyNumber[12] = 0;
+					if (SaveArcherRecord(path, rec) && g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+					break;
+				}
+
+				case 0x03: // Lucky number registration
+				{
+					auto* lpSend = reinterpret_cast<SDHP_GOLDEN_ARCHER_SAVE_LUCKY_NUMBER_SEND*>(lpMsg);
+					std::string path = GetArcherFilePath(lpSend->account);
+					char number[13];
+					std::memcpy(number, lpSend->LuckyNumber, sizeof(number));
+					number[12] = 0;
+
+					SoloArcherRecord rec;
+					LoadArcherRecord(path, rec);
+					BYTE result = 1;
+					if (number[0] != 0 && rec.registered.size() < SOLO_ARCHER_MAX_REGISTERED)
+					{
+						rec.registered.push_back(number);
+						if (SaveArcherRecord(path, rec))
+						{
+							result = 0;
+							if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+						}
+					}
+
+					SDHP_GOLDEN_ARCHER_SAVE_LUCKY_NUMBER_RECV pRecv;
+					std::memset(&pRecv, 0, sizeof(pRecv));
+					pRecv.header.set(0x04, 0x03, sizeof(pRecv));
+					pRecv.index = lpSend->index;
+					std::memcpy(pRecv.account, lpSend->account, sizeof(pRecv.account));
+					std::memcpy(pRecv.LuckyNumber, number, sizeof(pRecv.LuckyNumber));
+					pRecv.Result = result;
+					gGoldenArcher.DGGoldenArcherRegisterLuckyRecv(&pRecv);
+					break;
+				}
+
+				case 0x04: // Bingo: draw the winners among all registered numbers
+				{
+					auto* lpSend = reinterpret_cast<SDHP_BINGO_GET_WINNERS_SEND*>(lpMsg);
+					std::vector<BINGO_WINNER> pool;
+					for (const std::string& account : ListArcherAccounts())
+					{
+						SoloArcherRecord rec;
+						LoadArcherRecord(GetArcherFilePath(account.c_str()), rec);
+						for (const std::string& number : rec.registered)
+						{
+							BINGO_WINNER info;
+							std::memset(&info, 0, sizeof(info));
+							std::memcpy(info.Account, account.c_str(), (std::min)(account.size(), (size_t)10));
+							std::memcpy(info.LuckyNumber, number.c_str(), (std::min)(number.size(), (size_t)12));
+							pool.push_back(info);
+						}
+					}
+					int wanted = (lpSend->count < 0) ? 0 : lpSend->count;
+					std::vector<BINGO_WINNER> winners;
+					while ((int)winners.size() < wanted && !pool.empty())
+					{
+						size_t pick = (size_t)(GetLargeRand() % (long)pool.size());
+						winners.push_back(pool[pick]);
+						pool.erase(pool.begin() + pick);
+					}
+
+					size_t size = sizeof(SDHP_BINGO_GET_WINNERS_RECV) + winners.size() * sizeof(BINGO_WINNER);
+					std::vector<BYTE> buf(size, 0);
+					auto* pRecv = reinterpret_cast<SDHP_BINGO_GET_WINNERS_RECV*>(buf.data());
+					pRecv->header.set(0x04, 0x04, (WORD)size);
+					pRecv->count = (int)winners.size();
+					if (!winners.empty())
+					{
+						std::memcpy(buf.data() + sizeof(SDHP_BINGO_GET_WINNERS_RECV), winners.data(), winners.size() * sizeof(BINGO_WINNER));
+					}
+					LogAdd(LOG_BLUE, "[SoloDataServer] Bingo winners drawn: %d", pRecv->count);
+					gGoldenArcherBingo.DGBingoGetWinnersRecv(pRecv);
+					break;
+				}
+
+				case 0x05: // Bingo: forget every registered number
+				{
+					BYTE result = 0;
+					for (const std::string& account : ListArcherAccounts())
+					{
+						std::string path = GetArcherFilePath(account.c_str());
+						SoloArcherRecord rec;
+						LoadArcherRecord(path, rec);
+						if (rec.registered.empty())
+						{
+							continue;
+						}
+						rec.registered.clear();
+						if (!SaveArcherRecord(path, rec))
+						{
+							result = 1;
+						}
+					}
+					if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+
+					SDHP_BINGO_CLEAR_REGISTERED_RECV pRecv;
+					pRecv.header.set(0x04, 0x05, sizeof(pRecv));
+					pRecv.result = result;
+					gGoldenArcherBingo.DGBingoClearRegisteredRecv(&pRecv);
 					break;
 				}
 			}

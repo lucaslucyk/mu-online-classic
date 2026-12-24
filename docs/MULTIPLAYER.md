@@ -358,6 +358,12 @@ These are in the shared GameServer code and data, so the solo build has them too
 - Jewel of Soul and Jewel of Life succeed 65% of the time, 85% on an item with
   Luck (upstream 50%, and Life had no Luck bonus): `JewelOfSoul*` and
   `JewelOfLife*` in `src/server/Data/GameServerInfo - Common.dat`.
+- Golden Archer: the data server answers its requests (upstream dropped them,
+  so the client fell back to a broken window and nothing was saved). Renas,
+  Stones and lucky numbers are kept per account in `archer_<account>.dat`; the
+  Bingo draws its winners among every registered number. The Stones-for-VIP
+  exchange is off (`StoneExchangeRequiredVIP*=0` in `GameServerInfo -
+  Event.dat`): there are no account levels, it took the Stones for nothing.
 - A chat command the server does not have answers "Unknown command" instead of
   doing nothing.
 
