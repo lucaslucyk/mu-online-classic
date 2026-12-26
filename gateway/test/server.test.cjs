@@ -1020,6 +1020,83 @@ test('/hhstart starts and ends the Happy Hour for everybody (node build)', async
     srv.disconnect(B);
 });
 
+// C1 FB: the page's Command window (web/app.js section 4c) asks for a trade,
+// a party, a guild or a guild war with the player right-clicked.
+function commandWindow(action, index, name) {
+    const pkt = new Uint8Array(16);
+    pkt[0] = 0xC1; pkt[1] = 16; pkt[2] = 0xFB; pkt[3] = action;
+    pkt[4] = (index >> 8) & 0xFF; pkt[5] = index & 0xFF;
+    Buffer.from(name, 'latin1').copy(Buffer.from(pkt.buffer), 6);
+    return pkt;
+}
+
+test('the Command window asks the right-clicked player for a trade, party, guild or war (node build)', async (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-cmdwin-'));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const saveDir = path.join(tmp, 'saves');
+    const logDir = path.join(tmp, 'logs');
+    fs.mkdirSync(saveDir);
+    fs.mkdirSync(logDir);
+    const srv = await startServer({ dataDir: path.join(proto.REPO_DIR, 'src', 'server', 'Data'), saveDir, logDir, difficulty: 1 });
+    assert.equal(srv.initResult, 1);
+    function enterWorld(ip, account, name) {
+        const index = srv.connect(ip);
+        assert.equal(login(srv, index, account), LOGIN_OK);
+        characterList(srv, index);
+        assert.equal(createCharacter(srv, index, name), 1);
+        const from = srv.frames.length;
+        assert.equal(srv.sendC1(index, proto.characterSelect(name)), 1);
+        assert.equal(srv.find(index, 0xF3, 0x03, from).length, 1, `F3 03 character info for ${name}`);
+        return index;
+    }
+    // Two new Dark Knights: both start at Lorencia 125,125.
+    const A = enterWorld('10.0.0.1', 'alice', 'Trader');
+    const B = enterWorld('10.0.0.2', 'bob', 'Buyer');
+    for (let i = 0; i < 30; i++) srv.tick(100); // both reach OBJECT_PLAYING (state timer)
+    const send = (action, index, name) => {
+        const from = srv.frames.length;
+        assert.equal(srv.sendC1(A, commandWindow(action, index, name)), 1);
+        return from;
+    };
+
+    // A name that does not match the index, or yourself: nothing is asked.
+    for (const [index, name] of [[B, 'Someone'], [A, 'Trader'], [9999, 'Buyer']]) {
+        const from = send(0, index, name);
+        assert.match(srv.textFor(A, from), /That player is no longer here/);
+        assert.deepEqual(srv.framesFor(B, from), [], 'the other player gets nothing');
+    }
+
+    // Party: Buyer gets the C1 40 request with Trader's index, and declines.
+    let from = send(1, B, 'Buyer');
+    const party = srv.find(B, 0x40, A >> 8, from);
+    assert.equal(party.length, 1, 'C1 40 party request');
+    assert.equal((party[0].payload[3] << 8) | party[0].payload[4], A);
+    from = srv.frames.length;
+    assert.equal(srv.sendC3(B, Uint8Array.of(0xC1, 6, 0x41, 0, (A >> 8) & 0xFF, A & 0xFF)), 1);
+    assert.deepEqual(srv.framesFor(A, from).filter((d) => d && d.head === 0x41).map((d) => d.payload[3]), [1],
+        'Trader hears the refusal (C1 41 result 1)');
+
+    // Trade: Buyer gets the request (0x36, Trader's name).
+    from = send(0, B, 'Buyer');
+    const trade = srv.framesFor(B, from).filter((d) => d && d.head === 0x36);
+    assert.equal(trade.length, 1, 'trade request');
+    assert.match(Buffer.from(trade[0].payload).toString('latin1'), /Trader/);
+    const decline = new Uint8Array(20); // PMSG_TRADE_RESPONSE_RECV, response 0
+    decline[0] = 0xC1; decline[1] = 20; decline[2] = 0x37;
+    assert.equal(srv.sendC1(B, decline), 1);
+
+    // Guild: Buyer is no guild master (result 4); war: Buyer is in no guild.
+    from = send(2, B, 'Buyer');
+    const guild = srv.framesFor(A, from).filter((d) => d && d.head === 0x51);
+    assert.deepEqual(guild.map((d) => d.payload[3]), [4], 'guild result 4: not a guild master');
+    from = send(3, B, 'Buyer');
+    assert.match(srv.textFor(A, from), /Buyer is not in a guild/);
+    assert.deepEqual(srv.framesFor(B, from), []);
+
+    srv.disconnect(A);
+    srv.disconnect(B);
+});
+
 test('a chat flood cannot grow a daily log file past its cap', async (t) => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-logcap-'));
     t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

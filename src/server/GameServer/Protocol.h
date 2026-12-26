@@ -31,6 +31,23 @@ struct PMSG_CHAT_WHISPER_RECV
 	char message[60];
 };
 
+// Custom: the page's Command window (web/app.js, section 4c). The player picks
+// a command and right-clicks another player; the page reads that player's
+// index and name from the client and sends this plain C1 frame. The server
+// runs the same handler as the client's own request for that command.
+struct PMSG_COMMAND_WINDOW_RECV
+{
+	PBMSG_HEAD header; // C1:FB
+	BYTE action; // COMMAND_WINDOW_*
+	BYTE index[2];
+	char name[10];
+};
+
+#define COMMAND_WINDOW_TRADE 0
+#define COMMAND_WINDOW_PARTY 1
+#define COMMAND_WINDOW_GUILD 2
+#define COMMAND_WINDOW_GUILD_WAR 3
+
 struct PMSG_MAIN_CHECK_RECV
 {
 	PBMSG_HEAD header; // C1:03
@@ -618,6 +635,8 @@ struct PMSG_EVENT_TIME
 void ProtocolCore(BYTE head, BYTE* lpMsg, int size, int aIndex, int encrypt, int serial);
 
 void CGChatRecv(PMSG_CHAT_RECV* lpMsg, int aIndex);
+
+void CGCommandWindowRecv(PMSG_COMMAND_WINDOW_RECV* lpMsg, int aIndex);
 
 void CGChatWhisperRecv(PMSG_CHAT_WHISPER_RECV* lpMsg, int aIndex);
 

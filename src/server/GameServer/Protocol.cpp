@@ -484,6 +484,16 @@ void ProtocolCore(BYTE head, BYTE* lpMsg, int size, int aIndex, int encrypt, int
 			break;
 		}
 
+		case 0xFB:
+		{
+			if (size >= (int)sizeof(PMSG_COMMAND_WINDOW_RECV))
+			{
+				CGCommandWindowRecv((PMSG_COMMAND_WINDOW_RECV*)lpMsg, aIndex);
+			}
+
+			break;
+		}
+
 		case 0xF1:
 		{
 			switch (lpMsg[3])
@@ -573,6 +583,99 @@ void ProtocolCore(BYTE head, BYTE* lpMsg, int size, int aIndex, int encrypt, int
 					break;
 				}
 			}
+
+			break;
+		}
+	}
+}
+
+void CGCommandWindowRecv(PMSG_COMMAND_WINDOW_RECV* lpMsg, int aIndex)
+{
+	if (gObjIsConnectedGP(aIndex) == 0)
+	{
+		return;
+	}
+
+	LPOBJ lpObj = &gObj[aIndex];
+
+	int bIndex = MAKE_NUMBERW(lpMsg->index[0], lpMsg->index[1]);
+
+	char name[11] = { 0 };
+
+	memcpy(name, lpMsg->name, sizeof(lpMsg->name));
+
+	// The index comes from the client's own list of what it sees; the name
+	// makes sure it still is that player (a stale index may hold someone else).
+	if (bIndex == aIndex || OBJECT_RANGE(bIndex) == 0 || gObjIsConnectedGP(bIndex) == 0 || gObj[bIndex].Type != OBJECT_USER || strcmp(name, gObj[bIndex].Name) != 0)
+	{
+		gNotice.GCNoticeSend(aIndex, 1, "That player is no longer here");
+
+		return;
+	}
+
+	LPOBJ lpTarget = &gObj[bIndex];
+
+	switch (lpMsg->action)
+	{
+		case COMMAND_WINDOW_TRADE:
+		{
+			PMSG_TRADE_REQUEST_RECV pMsg;
+
+			pMsg.header.set(0x36, sizeof(pMsg));
+
+			pMsg.index[0] = lpMsg->index[0];
+
+			pMsg.index[1] = lpMsg->index[1];
+
+			gTrade.CGTradeRequestRecv(&pMsg, aIndex);
+
+			break;
+		}
+
+		case COMMAND_WINDOW_PARTY:
+		{
+			PMSG_PARTY_REQUEST_RECV pMsg;
+
+			pMsg.header.set(0x40, sizeof(pMsg));
+
+			pMsg.index[0] = lpMsg->index[0];
+
+			pMsg.index[1] = lpMsg->index[1];
+
+			gParty.CGPartyRequestRecv(&pMsg, aIndex);
+
+			break;
+		}
+
+		case COMMAND_WINDOW_GUILD:
+		{
+			PMSG_GUILD_REQUEST_RECV pMsg;
+
+			pMsg.header.set(0x50, sizeof(pMsg));
+
+			pMsg.index[0] = lpMsg->index[0];
+
+			pMsg.index[1] = lpMsg->index[1];
+
+			gGuild.CGGuildRequestRecv(&pMsg, aIndex);
+
+			break;
+		}
+
+		case COMMAND_WINDOW_GUILD_WAR:
+		{
+			if (lpTarget->GuildNumber == 0 || lpTarget->Guild == 0)
+			{
+				gNotice.GCNoticeSend(aIndex, 1, "%s is not in a guild", lpTarget->Name);
+
+				break;
+			}
+
+			char GuildName[9] = { 0 };
+
+			memcpy(GuildName, lpTarget->Guild->Name, sizeof(GuildName) - 1);
+
+			gGuild.GuildWarRequestSend(aIndex, GuildName, 0);
 
 			break;
 		}
