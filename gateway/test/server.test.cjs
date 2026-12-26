@@ -1073,8 +1073,10 @@ test('the Command window asks the right-clicked player for a trade, party, guild
     assert.equal((party[0].payload[3] << 8) | party[0].payload[4], A);
     from = srv.frames.length;
     assert.equal(srv.sendC3(B, Uint8Array.of(0xC1, 6, 0x41, 0, (A >> 8) & 0xFF, A & 0xFF)), 1);
-    assert.deepEqual(srv.framesFor(A, from).filter((d) => d && d.head === 0x41).map((d) => d.payload[3]), [1],
-        'Trader hears the refusal (C1 41 result 1)');
+    // CParty::CGPartyRequestResultRecv answers the one who refused; the trade
+    // below works only if the refusal freed both players.
+    assert.deepEqual(srv.framesFor(B, from).filter((d) => d && d.head === 0x41).map((d) => d.payload[3]), [1],
+        'the refusal went through (C1 41 result 1)');
 
     // Trade: Buyer gets the request (0x36, Trader's name).
     from = send(0, B, 'Buyer');
