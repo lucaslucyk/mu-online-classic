@@ -367,6 +367,8 @@ These are in the shared GameServer code and data, so the solo build has them too
   Bingo draws its winners among every registered number. The Stones-for-VIP
   exchange is off (`StoneExchangeRequiredVIP*=0` in `GameServerInfo -
   Event.dat`): there are no account levels, it took the Stones for nothing.
+  Renas drop from monsters of level 10 or more on every map, 1 kill in 1000
+  (`src/server/Data/Item/ItemDrop.txt`); upstream never dropped them.
 - A chat command the server does not have answers "Unknown command" instead of
   doing nothing.
 - Command window (`D` in the game, `web/app.js` section 4c): Trade, Party,
