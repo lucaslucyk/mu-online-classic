@@ -45,7 +45,7 @@ GreaterDefenseRateDW=100
 GreaterDefenseRateDK=100
 GreaterDefenseRateFE=100
 GreaterDefenseRateMG=100
-GreaterDefenseTime=60
+GreaterDefenseTime=600
 
 ;==================================================
 ; Greater Damage Skill Settings
@@ -60,7 +60,7 @@ GreaterDamageRateDW=100
 GreaterDamageRateDK=100
 GreaterDamageRateFE=100
 GreaterDamageRateMG=100
-GreaterDamageTime=60
+GreaterDamageTime=600
 
 ;==================================================
 ; Summon Monster Skill Settings
