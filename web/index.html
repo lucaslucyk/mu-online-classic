@@ -55,7 +55,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png?v=2">
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png?v=2">
     <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2">
-    <link rel="manifest" href="manifest.webmanifest?v=login131">
+    <link rel="manifest" href="manifest.webmanifest?v=login132">
     <meta name="theme-color" content="#08090d">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -70,7 +70,7 @@
         document.head.appendChild(link);
       })();
     </script>
-    <link rel="stylesheet" href="style.css?v=login131">
+    <link rel="stylesheet" href="style.css?v=login132">
   </head>
   <body>
     <!-- Fullscreen MU Preloader -->
@@ -160,7 +160,7 @@
         <div class="mu-top-sep"></div>
 
         <!-- Auto-Attack Play / Stop Toggle Button -->
-        <button id="muBtnAutoAttack" class="mu-top-btn mu-btn-auto" type="button" title="Start Auto-Attack: holds the right button; the skill goes where the mouse points. Keeps going in the background." aria-label="Auto-Attack Toggle">
+        <button id="muBtnAutoAttack" class="mu-top-btn mu-btn-auto" type="button" title="Start Auto-Attack (F9): holds the right button on the spot the mouse points at. Keeps going in the background." aria-label="Auto-Attack Toggle">
           <!-- Play Icon (idle) -->
           <svg class="mu-btn-icon mu-icon-play" viewBox="0 0 24 24" fill="currentColor">
             <polygon points="6 4 20 12 6 20 6 4"></polygon>
@@ -288,7 +288,7 @@
                 <ul class="mu-hotkey-list">
                   <li><span class="mu-key-combo"><kbd>Left Click</kbd></span><span>Move, pick up items, interact with NPCs</span></li>
                   <li><span class="mu-key-combo"><kbd>Right Click</kbd></span><span>Cast selected spell or combat skill</span></li>
-                  <li><span class="mu-key-combo"><kbd>Auto Button</kbd></span><span>Toggle AFK auto-attack (continuous combat skill)</span></li>
+                  <li><span class="mu-key-combo"><kbd>F9</kbd> or <kbd>Auto</kbd></span><span>Auto-attack on the spot the mouse points at; the game ignores the mouse until it stops</span></li>
                   <li><span class="mu-key-combo"><kbd>Ctrl</kbd> + <kbd>Click</kbd></span><span>Player vs Player (PvP) attack force mode</span></li>
                 </ul>
               </div>
@@ -300,6 +300,7 @@
                   <li><span class="mu-key-combo"><kbd>I</kbd> or <kbd>V</kbd></span><span>Inventory & Equipment Window</span></li>
                   <li><span class="mu-key-combo"><kbd>P</kbd></span><span>Party Management Window</span></li>
                   <li><span class="mu-key-combo"><kbd>G</kbd></span><span>Guild Management Window</span></li>
+                  <li><span class="mu-key-combo"><kbd>D</kbd></span><span>Command Window: pick Trade, Party, Whisper, Guild or Guild War, then right-click a player</span></li>
                   <li><span class="mu-key-combo"><kbd>Enter</kbd></span><span>Open Chat Bar / Command Input</span></li>
                   <li><span class="mu-key-combo"><kbd>Esc</kbd></span><span>Options Menu / Close active dialogs</span></li>
                 </ul>
@@ -719,15 +720,15 @@
     </div>
 
     <!-- Unthrottled Background Worker Timer (AFK Progression Support) -->
-    <script src="bg_timer.js?v=login131"></script>
+    <script src="bg_timer.js?v=login132"></script>
 
     <!-- Preloader Lifecycle & Dynamic Particles -->
-    <script src="preloader.js?v=login131"></script>
+    <script src="preloader.js?v=login132"></script>
 
     <!-- Application Controller & Client/Server Worker Bridge -->
-    <script src="app.js?v=login131"></script>
+    <script src="app.js?v=login132"></script>
 
     <!-- WebGL2 WebAssembly Game Client Core -->
-    <script async type="text/javascript" src="shell_login.js?t=login131"></script>
+    <script async type="text/javascript" src="shell_login.js?t=login132"></script>
   </body>
 </html>

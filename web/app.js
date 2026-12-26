@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login131';
+const BUILD_VERSION = window.BUILD_VERSION = 'login132';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -1394,36 +1394,130 @@ window.muShowToast = function (msg, duration) {
   }, duration || 2500);
 };
 
-// Auto: holds the right button for the player. The skill goes where the mouse
-// points, as with the real button held (the client re-picks the target under
-// the cursor while it is down: src/client/src/Input/Mouse_Hover.cpp), so the
-// cursor is never moved: an Elf's arrows keep the direction the player aims.
-// - Moving the mouse does not stop it, and it stays on until the button is
-//   pressed again.
-// - Left clicks on the game stay normal clicks (walk, loot, windows): the
-//   right button is let go while the left one is down and pressed again on
-//   the first frame after it comes up.
+// The client's own state, read from its heap (web/shell_login.wasm cannot be
+// rebuilt here). The numbers are the addresses of C++ globals in this exact
+// build, found with `llvm-objdump -d web/shell_login.wasm` (the name section
+// keeps function names): each one is the `i32.const 0; i32.load <address>` of
+// a function that reads that global in src/client/src.
+// - SceneFlag, InputEnable, GuildInputEnable, GoldInputEnable, ErrorMessage,
+//   InputText, InputLength, InputIndex: Input_OnWindowMessage
+//   (Input_WndProc.cpp).
+// - SelectedCharacter, CharactersClient, Hero:
+//   Chat_TrySendPartyRequest (Chat_InputTick.cpp).
+// - the whisper bar switch (F3, DAT_00559bf0): Chat_SendChatLine.
+// gateway/test/client-bridge.test.cjs checks that the wasm still reads each
+// address, so a rebuilt client fails the tests instead of reading garbage.
+// An entity is 916 bytes: [0] alive, [2] model (short, 390 = a player),
+// [132] kind (1 = player), [449] name (10 chars), [476] the server's index
+// (WORD), [847] transformed by a ring.
+// shortcut: reads fixed heap addresses; upgrade: export these from the client.
+(function () {
+  var A = {
+    sceneFlag: 8533168,         // int, 5 = in the world
+    selectedCharacter: 8535204, // int, the entity under the mouse, -1 none
+    characters: 11153176,       // pointer to 400 entities
+    hero: 11153184,             // pointer to the player's own entity
+    inputEnable: 8633064,       // int, the chat (or login) text box is open
+    guildInput: 16787000,       // char, guild name box
+    imeMode: 16787001,          // char
+    goldInput: 16787002,        // char, a Zen amount box
+    errorMessage: 16647312,     // int, 126/152 ask for a code
+    inputText: 16788448,        // char[slot][256]; slot 1 is the whisper name
+    inputIndex: 16787004,       // int, the slot that gets the keys
+    inputLength: 16788400,      // int[slot]
+    whisperOn: 8533980          // int, the whisper bar is shown (F3)
+  };
+  var STRIDE = 916, ENTITIES = 400;
+
+  function heap() {
+    var M = window.Module;
+    var h = M && M.HEAPU8;
+    return h && h.length > A.inputText + 512 && h.length > A.characters + 8 ? h : null;
+  }
+  function i32(h, a) { return h[a] | (h[a + 1] << 8) | (h[a + 2] << 16) | (h[a + 3] << 24); }
+  function put32(h, a, v) { h[a] = v & 255; h[a + 1] = (v >> 8) & 255; h[a + 2] = (v >> 16) & 255; h[a + 3] = (v >>> 24) & 255; }
+
+  window.muGame = {
+    ADDR: A,
+    inWorld: function () {
+      var h = heap();
+      return !!h && i32(h, A.sceneFlag) === 5;
+    },
+    // A text box of the client has the keyboard: letters must reach it.
+    typing: function () {
+      var h = heap();
+      if (!h) return true;
+      var err = i32(h, A.errorMessage);
+      return i32(h, A.inputEnable) !== 0 || h[A.guildInput] !== 0 || h[A.imeMode] !== 0 ||
+        h[A.goldInput] !== 0 || err === 126 || err === 152;
+    },
+    // The other player under the mouse as of the last frame: { index, name }.
+    playerUnderMouse: function () {
+      var h = heap();
+      if (!h) return null;
+      var sel = i32(h, A.selectedCharacter);
+      var base = i32(h, A.characters) >>> 0;
+      if (sel < 0 || sel >= ENTITIES || !base || base + ENTITIES * STRIDE > h.length) return null;
+      var e = base + sel * STRIDE;
+      if (e === (i32(h, A.hero) >>> 0) || !h[e] || h[e + 132] !== 1) return null;
+      if ((h[e + 2] | (h[e + 3] << 8)) !== 390 && !h[e + 847]) return null;
+      var name = '';
+      for (var i = 0; i < 10 && h[e + 449 + i]; i++) name += String.fromCharCode(h[e + 449 + i]);
+      if (!name) return null;
+      return { index: h[e + 476] | (h[e + 477] << 8), name: name };
+    },
+    // Puts the name in the chat's whisper box, shows that box (F3) and gives
+    // the keys to the message box (Enter opens the chat only while that box
+    // is empty and has the keys).
+    setWhisperName: function (name) {
+      var h = heap();
+      if (!h) return false;
+      var at = A.inputText + 256;
+      for (var i = 0; i < 11; i++) h[at + i] = i < name.length ? name.charCodeAt(i) & 255 : 0;
+      put32(h, A.inputLength + 4, name.length);
+      put32(h, A.whisperOn, 1);
+      put32(h, A.inputIndex, 0);
+      return true;
+    },
+    chatOpen: function () {
+      var h = heap();
+      return !!h && i32(h, A.inputEnable) !== 0;
+    }
+  };
+})();
+
+// Auto: holds the right button for the player, aimed at one spot of the game.
+// - F9 or the Auto button turns it on and off. The spot is where the mouse is
+//   on the game when F9 is pressed; with the button (the mouse is on the top
+//   bar then) it is where the mouse last rested on the game.
+// - While it is on, the game gets no mouse at all: the cursor stays on that
+//   spot and clicks on the game do nothing, so moving the mouse never changes
+//   the aim. The top bar (Auto, Stats, Info...) and the keyboard (skills 1-9,
+//   potions Q/W/E) keep working. The real pointer shows over the game.
+// - The skill goes to the spot, as with the real button held there: the client
+//   re-picks the target under the cursor while it is down
+//   (src/client/src/Input/Mouse_Hover.cpp), so monsters that walk under it are
+//   hit and an Elf's arrows keep that direction.
 // - It keeps going with the tab hidden or the window covered: section 9 runs
 //   the frames while window.muKeepRunning() is true.
 // The client's own Auto mode (_mu_auto_attack) pins the cursor to the middle
-// of the screen every frame and drops real right clicks, so it stays off.
-// _mu_rbutton(1) also puts the cursor in the middle unless _mu_cursor was
-// called once (shell_login.cpp g_cursorSet): before a press the page hands the
-// client the mouse's own position, computed as the client's note_mouse does,
-// whenever the mouse moved since the last press. So the cursor stays where the
-// player put it.
-// right before each frame (section 9 calls window.muBeforeFrame) the page
+// of the screen every frame, so it stays off. _mu_rbutton(1) also puts the
+// cursor in the middle unless _mu_cursor was called (shell_login.cpp
+// g_cursorSet): each press hands the client the spot first.
+// Right before each frame (section 9 calls window.muBeforeFrame) the page
 // presses the right button again every AUTO_PRESS_MS (a press while it is
-// already down changes nothing; it restores it after a real right click's
-// release). The client drops a hold that lasts an hour (Combat.cpp, 3600 s),
-// so every AUTO_RENEW_MS the button is let go for AUTO_GAP_MS, enough for
-// logic steps (40 ms each) to see it up and restart that count.
+// already down changes nothing). The client drops a hold that lasts an hour
+// (Combat.cpp, 3600 s), so every AUTO_RENEW_MS the button is let go for
+// AUTO_GAP_MS, enough for logic steps (40 ms each) to see it up and restart
+// that count.
 (function () {
   var AUTO_PRESS_MS = 120, AUTO_RENEW_MS = 10 * 60 * 1000, AUTO_GAP_MS = 150;
+  var REST_MS = 300; // the mouse still for this long on the game is "resting"
   var active = false, down = false;
   var lastPress = -Infinity, heldSince = -Infinity, gapUntil = -Infinity;
-  var left = false;
-  var mouseX = -1, mouseY = -1, moved = false; // the mouse on the game, 640x480 layout
+  var mouseX = -1, mouseY = -1, overGame = false, lastMoveAt = -Infinity;
+  var restX = -1, restY = -1;
+  var spotX = 320, spotY = 240;
   var now = (typeof performance !== 'undefined' && performance.now)
     ? function () { return performance.now(); } : function () { return Date.now(); };
 
@@ -1445,8 +1539,10 @@ window.muShowToast = function (msg, duration) {
     if (stopIcon) stopIcon.style.display = active ? 'block' : 'none';
     if (textSpan) textSpan.textContent = active ? 'Stop' : 'Auto';
     if (btn) btn.title = active
-      ? 'Stop Auto-Attack'
-      : 'Start Auto-Attack: holds the right button; the skill goes where the mouse points. Keeps going in the background.';
+      ? 'Stop Auto-Attack (F9)'
+      : 'Start Auto-Attack (F9): holds the right button on the spot the mouse points at. Keeps going in the background.';
+    var canvas = document.getElementById('canvas');
+    if (canvas && canvas.style) canvas.style.cursor = active ? 'default' : '';
   }
 
   window.muBeforeFrame = function () {
@@ -1454,7 +1550,7 @@ window.muShowToast = function (msg, duration) {
     var M = window.Module;
     if (!M || !M._mu_rbutton) return;
     var t = now();
-    if (left || t < gapUntil) {
+    if (t < gapUntil) {
       if (down) rbutton(M, false);
       return;
     }
@@ -1465,26 +1561,33 @@ window.muShowToast = function (msg, duration) {
     }
     if (!down) heldSince = t;
     if (!down || t - lastPress >= AUTO_PRESS_MS) {
-      if (moved && M._mu_cursor) M._mu_cursor(mouseX, mouseY);
-      moved = false;
+      if (M._mu_cursor) M._mu_cursor(spotX, spotY);
       rbutton(M, true);
       lastPress = t;
     }
   };
 
-  window.muToggleAutoAttack = function () {
+  // fromKey: F9, so the mouse is where the player aims (if it is on the game).
+  window.muToggleAutoAttack = function (fromKey) {
     active = !active;
     window.muAutoAttackActive = active;
     lastPress = -Infinity;
     gapUntil = -Infinity;
-    moved = mouseX >= 0; // the first press hands over the mouse position
+    if (active) {
+      if (fromKey && overGame && mouseX >= 0) { spotX = mouseX; spotY = mouseY; }
+      else if (restX >= 0) { spotX = restX; spotY = restY; }
+      else if (mouseX >= 0) { spotX = mouseX; spotY = mouseY; }
+      else { spotX = 320; spotY = 240; }
+    }
     var M = window.Module;
+    // A left button held on the game (walking) would never see its release.
+    if (active && M && M._mu_lbutton) M._mu_lbutton(0);
     if (M && M._mu_auto_attack) M._mu_auto_attack(0); // the client's pinning mode, see above
     if (!active && M && M._mu_rbutton) rbutton(M, false);
     if (active && window.muFramePump) window.muFramePump.start();
     showState();
     window.muShowToast(active
-      ? 'Auto-Attack: ON. The skill goes where the mouse points; left clicks still work.'
+      ? 'Auto-Attack: ON (F9 stops it). The game ignores the mouse until then.'
       : 'Auto-Attack: STOPPED');
   };
 
@@ -1498,27 +1601,226 @@ window.muShowToast = function (msg, duration) {
     var M = window.Module || {};
     var vw = (M._viewW | 0) || r.width, vh = (M._viewH | 0) || r.height;
     if (!(vw > 0 && vh > 0)) return;
-    mouseX = Math.floor(Math.max(0, ev.clientX - r.left) * 640 / vw);
-    mouseY = Math.floor(Math.max(0, ev.clientY - r.top) * 480 / vh);
-    moved = true;
+    var x = Math.min(639, Math.floor(Math.max(0, ev.clientX - r.left) * 640 / vw));
+    var y = Math.min(479, Math.floor(Math.max(0, ev.clientY - r.top) * 480 / vh));
+    var t = now();
+    if (mouseX >= 0 && t - lastMoveAt >= REST_MS) { restX = mouseX; restY = mouseY; }
+    mouseX = x;
+    mouseY = y;
+    lastMoveAt = t;
   }
 
-  // The mouse and the left button on the game. The capture listeners on
-  // document run before the client's canvas handlers; they only watch, the
-  // client gets every event.
+  // The mouse on the game. These capture listeners on document run before the
+  // client's canvas handlers (registered on the canvas itself): while Auto is
+  // on they keep every mouse event away from the game.
+  var BLOCK = ['mousemove', 'mousedown', 'mouseup', 'click', 'dblclick', 'wheel', 'contextmenu', 'auxclick'];
+  function onMouse(ev) {
+    var onGame = !!(ev && ev.target && ev.target.id === 'canvas');
+    if (ev && (ev.type === 'mousemove' || ev.type === 'mousedown')) {
+      overGame = onGame;
+      if (onGame && !active) track(ev);
+    }
+    if (active && onGame) {
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (ev.type !== 'mousemove' && ev.type !== 'wheel' && ev.preventDefault) ev.preventDefault();
+    }
+  }
   if (document.addEventListener) {
-    document.addEventListener('mousemove', track, true);
-    document.addEventListener('mousedown', function (ev) {
-      track(ev);
-      if (ev && ev.button === 0 && ev.target && ev.target.id === 'canvas') left = true;
-    }, true);
+    for (var i = 0; i < BLOCK.length; i++) document.addEventListener(BLOCK[i], onMouse, true);
   }
+
+  // F9. Registered before main() adds the client's window capture listener,
+  // so it runs first (as the paste listener of section 7).
   if (window.addEventListener) {
-    window.addEventListener('mouseup', function (ev) {
-      if (!ev || ev.button === 0) left = false;
+    window.addEventListener('keydown', function (e) {
+      if (!(e.key === 'F9' || e.keyCode === 120) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!active && !(window.muGame && window.muGame.inWorld())) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      if (!e.repeat) window.muToggleAutoAttack(true);
     }, true);
-    window.addEventListener('blur', function () { left = false; });
   }
+})();
+
+// ── 4c. Command window (D) ──────────────────────────────────────────────────
+// D opens a window of player commands, as other MU servers have. Picking one
+// leaves it on the mouse (a tag follows the pointer); a right click on another
+// player then sends it to that player. Esc or D drop it.
+// - Trade, Party, Guild (ask to join that player's guild) and Guild War go to
+//   the server as one plain C1 FB frame { action, index, name } (chain-XORed
+//   like every C1 the client sends): the GameServer runs the same handler as
+//   the client's own request (src/server/GameServer/Protocol.cpp
+//   CGCommandWindowRecv). The page cannot send those requests itself: the
+//   client encrypts them (C3) with a counter of its own.
+// - Whisper puts the player's name in the chat's whisper box and opens the
+//   chat, so the next line goes to that player.
+// The player under the mouse comes from the client (window.muGame, 4b).
+// D is the game's only while no text box of the client has the keyboard.
+// The client has no Follow, Duel, Friend or Alliance in this version, so the
+// window does not offer them.
+(function () {
+  if (!document.createElement) return;
+  var COMMANDS = [
+    { id: 'trade', label: 'Trade', action: 0 },
+    { id: 'party', label: 'Party', action: 1 },
+    { id: 'whisper', label: 'Whisper', action: -1 },
+    { id: 'guild', label: 'Guild', action: 2, hint: 'Ask to join the guild of that player (a guild master)' },
+    { id: 'war', label: 'Guild War', action: 3, hint: "Declare war on that player's guild (guild masters only)" }
+  ];
+  var XOR = [0xE7, 0x6D, 0x3A, 0x89, 0xBC, 0xB2, 0x9F, 0x73, 0x23, 0xA8, 0xFE, 0xB6, 0x49, 0x5D, 0x39, 0x5D,
+    0x8A, 0xCB, 0x63, 0x8D, 0xEA, 0x7D, 0x2B, 0x5F, 0xC3, 0xB1, 0xE9, 0x83, 0x29, 0x51, 0xE8, 0x56];
+  var box = null, tag = null, pending = null, swallowUp = false;
+
+  // C1 FB frame, chain-XORed from byte 3 (CPacketManager::XorData undoes it).
+  function frame(action, index, name) {
+    var p = new Uint8Array(16);
+    p[0] = 0xC1; p[1] = 16; p[2] = 0xFB; p[3] = action;
+    p[4] = (index >> 8) & 255; p[5] = index & 255;
+    for (var i = 0; i < 10 && i < name.length; i++) p[6 + i] = name.charCodeAt(i) & 255;
+    for (var n = 3; n < p.length; n++) p[n] ^= p[n - 1] ^ XOR[n % 32];
+    return p;
+  }
+  window.muCommandFrame = frame;
+
+  function build() {
+    box = document.createElement('div');
+    box.id = 'muCommandWindow';
+    box.className = 'mu-cmdwin';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', 'Command Window');
+    var head = document.createElement('div');
+    head.className = 'mu-cmdwin-title';
+    head.textContent = 'Command Window';
+    var x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'mu-cmdwin-close';
+    x.title = 'Close (D or Esc)';
+    x.textContent = '✕';
+    x.addEventListener('click', function (e) { e.preventDefault(); close(); });
+    head.appendChild(x);
+    box.appendChild(head);
+    COMMANDS.forEach(function (c) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mu-cmdwin-btn';
+      b.id = 'muCmd_' + c.id;
+      b.textContent = c.label;
+      b.title = (c.hint || c.label + ' with a player') + ': pick it, then right-click the player';
+      b.addEventListener('click', function (e) { e.preventDefault(); pick(c); });
+      box.appendChild(b);
+    });
+    var foot = document.createElement('div');
+    foot.className = 'mu-cmdwin-foot';
+    foot.textContent = 'Pick a command, then right-click a player.';
+    box.appendChild(foot);
+    document.body.appendChild(box);
+  }
+
+  function open() {
+    if (!box) build();
+    box.classList.add('open');
+  }
+  function close() {
+    if (box) box.classList.remove('open');
+  }
+  function isOpen() { return !!(box && box.classList.contains('open')); }
+
+  function setPending(c) {
+    pending = c;
+    if (!c) {
+      if (tag) tag.classList.remove('open');
+      return;
+    }
+    if (!tag) {
+      tag = document.createElement('div');
+      tag.id = 'muCommandTag';
+      tag.className = 'mu-cmdwin-tag';
+      document.body.appendChild(tag);
+    }
+    tag.textContent = c.label + ' → right-click a player';
+    tag.classList.add('open');
+  }
+
+  function pick(c) {
+    close();
+    if (window.muAutoAttackActive) {
+      window.muShowToast('Stop Auto-Attack (F9) first: it keeps the mouse away from the game.');
+      return;
+    }
+    setPending(c);
+  }
+
+  function run(c, target) {
+    if (!window.muGame.inWorld()) return;
+    if (c.action < 0) {
+      if (!window.muGame.setWhisperName(target.name)) return;
+      if (!window.muGame.chatOpen() && window.muEnterKey) {
+        window.muEnterKey(true);
+        window.muEnterKey(false);
+      }
+      window.muShowToast('Whisper to ' + target.name + ': type the message and press Enter.');
+      return;
+    }
+    if (!window.soloBridge || !window.soloBridge.send) return;
+    window.soloBridge.send(frame(c.action, target.index, target.name));
+    window.muShowToast(c.label + ': sent to ' + target.name + '.');
+  }
+
+  function onGame(ev) { return !!(ev && ev.target && ev.target.id === 'canvas'); }
+
+  // Capture listeners on document: they run before the client's canvas
+  // handlers, so the right click that sends a command never attacks.
+  document.addEventListener('mousedown', function (ev) {
+    if (!pending || !onGame(ev) || ev.button !== 2) return;
+    ev.stopPropagation();
+    if (ev.preventDefault) ev.preventDefault();
+    swallowUp = true;
+    var target = window.muGame && window.muGame.playerUnderMouse();
+    if (!target) {
+      window.muShowToast('No player there: right-click a player (Esc cancels).');
+      return;
+    }
+    var c = pending;
+    setPending(null);
+    run(c, target);
+  }, true);
+  document.addEventListener('mouseup', function (ev) {
+    if (!swallowUp || !ev || ev.button !== 2) return;
+    swallowUp = false;
+    if (onGame(ev)) ev.stopPropagation();
+  }, true);
+  document.addEventListener('mousemove', function (ev) {
+    if (!pending || !tag || typeof ev.clientX !== 'number') return;
+    tag.style.left = (ev.clientX + 16) + 'px';
+    tag.style.top = (ev.clientY + 12) + 'px';
+  }, true);
+
+  // D and Esc. Registered before main() adds the client's window capture
+  // listener, so they run first.
+  window.addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    var t = e.target;
+    if (t && t.closest && t.closest('input, textarea, select, [contenteditable]')) return;
+    var isEsc = e.key === 'Escape' || e.keyCode === 27;
+    if (isEsc) {
+      if (!pending && !isOpen()) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      setPending(null);
+      close();
+      return;
+    }
+    if (!(e.code === 'KeyD' || e.key === 'd' || e.key === 'D')) return;
+    var g = window.muGame;
+    if (!g || !g.inWorld() || g.typing()) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    if (e.repeat) return;
+    if (pending) setPending(null);
+    if (isOpen()) close(); else open();
+  }, true);
+
+  window.muCommandWindow = { open: open, close: close, isOpen: isOpen, pending: function () { return pending; } };
 })();
 
 window.muToggleFullscreen = function () {

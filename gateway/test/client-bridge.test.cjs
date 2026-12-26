@@ -11,6 +11,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+const proto = require('./lib/mu-protocol.cjs');
+
 const APP_JS = fs.readFileSync(path.resolve(__dirname, '..', '..', 'web', 'app.js'), 'utf8');
 const SW_JS = fs.readFileSync(path.resolve(__dirname, '..', '..', 'web', 'sw.js'), 'utf8');
 const BUILD_VERSION = /const BUILD_VERSION = window\.BUILD_VERSION = '([^']+)'/.exec(APP_JS)[1];
@@ -80,8 +82,14 @@ function fakeClock() {
 
 // Minimal DOM elements: appendChild registers an element with an id for getElementById.
 function fakeElement(tagName, elements) {
+    const classes = new Set();
     return {
-        tagName, style: {}, attributes: {}, children: [], parentNode: null, textContent: '',
+        tagName, style: {}, attributes: {}, children: [], parentNode: null, textContent: '', listeners: {},
+        classList: {
+            add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c),
+            toggle: (c, on) => ((on === undefined ? !classes.has(c) : on) ? classes.add(c) : classes.delete(c)),
+        },
+        addEventListener(type, fn) { this.listeners[type] = fn; },
         setAttribute(k, v) { this.attributes[k] = String(v); },
         appendChild(c) { c.parentNode = this; this.children.push(c); if (c.id) elements[c.id] = c; return c; },
         removeChild(c) {
@@ -743,7 +751,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login131$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login132$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);
@@ -1097,7 +1105,46 @@ test('solo mode: the pack URL is unchanged', () => {
     assert.equal(sandbox.muAssetUrl, undefined);
 });
 
-// ── Auto-attack: a press on the game ends it ─────────────────────────────────
+// ── Auto-attack (F9) and the Command window (D) ─────────────────────────────
+
+// The client's globals that web/app.js reads (section 4b, window.muGame).
+const GAME = {
+    sceneFlag: 8533168, selectedCharacter: 8535204, characters: 11153176, hero: 11153184,
+    inputEnable: 8633064, guildInput: 16787000, imeMode: 16787001, goldInput: 16787002,
+    errorMessage: 16647312, inputText: 16788448, inputIndex: 16787004, inputLength: 16788400,
+    whisperOn: 8533980,
+};
+const ENTITY = 916;
+const ENTITY_TABLE = 12000000; // where the fake heap keeps the 400 entities
+
+// A client heap big enough for those addresses, in the world, with the hero
+// at entity 0. put(i, { name, index }) adds a player at entity i.
+function fakeGameHeap(M) {
+    const heap = new Uint8Array(17 * 1024 * 1024);
+    const dv = new DataView(heap.buffer);
+    M.HEAPU8 = heap;
+    dv.setInt32(GAME.sceneFlag, 5, true);
+    dv.setInt32(GAME.selectedCharacter, -1, true);
+    dv.setUint32(GAME.characters, ENTITY_TABLE, true);
+    dv.setUint32(GAME.hero, ENTITY_TABLE, true);
+    const put = (i, { name, index, kind = 1, model = 390 }) => {
+        const e = ENTITY_TABLE + i * ENTITY;
+        heap[e] = 1;
+        dv.setInt16(e + 2, model, true);
+        heap[e + 132] = kind;
+        heap.fill(0, e + 449, e + 449 + 11);
+        for (let k = 0; k < name.length; k++) heap[e + 449 + k] = name.charCodeAt(k);
+        dv.setUint16(e + 476, index, true);
+    };
+    put(0, { name: 'Me', index: 9000 });
+    return {
+        heap, dv, put,
+        hover: (i) => dv.setInt32(GAME.selectedCharacter, i, true),
+        set: (field, v) => dv.setInt32(GAME[field], v, true),
+        get: (field) => dv.getInt32(GAME[field], true),
+        text: (at, n) => { let s = ''; for (let k = 0; k < n && heap[at + k]; k++) s += String.fromCharCode(heap[at + k]); return s; },
+    };
+}
 
 // Auto (web/app.js section 4b) runs right before each frame (section 9), so
 // these tests drive it with the fake screen of loadFrames.
@@ -1109,6 +1156,7 @@ function loadAuto({ gateway = null } = {}) {
         addEventListener: (type, fn) => { if (type === 'click') clicks.push(fn); },
     };
     const text = { textContent: 'Auto' };
+    const canvasEl = { id: 'canvas', style: {}, addEventListener() {} };
     const workers = [];
     class PumpURL extends URL {
         static createObjectURL() { return 'blob:pump'; }
@@ -1116,7 +1164,7 @@ function loadAuto({ gateway = null } = {}) {
     }
     const f = loadFrames({
         gateway,
-        elements: { muBtnAutoAttack: btn, muAutoAttackText: text },
+        elements: { muBtnAutoAttack: btn, muAutoAttackText: text, canvas: canvasEl },
         globals: {
             Blob: class { constructor(parts) { this.parts = parts; } },
             URL: PumpURL,
@@ -1131,10 +1179,26 @@ function loadAuto({ gateway = null } = {}) {
     for (const name of ['_mu_auto_attack', '_mu_cursor', '_mu_rbutton']) {
         f.sandbox.Module[name] = (...args) => calls.push([name, ...args]);
     }
-    const fire = (into, type, ev) => (into[type] || []).filter((l) => l.capture || type === 'blur').forEach((l) => l.fn(ev));
+    const lbutton = [];
+    f.sandbox.Module._mu_lbutton = (down) => lbutton.push(down);
+    const game = fakeGameHeap(f.sandbox.Module);
+    const event = (ev) => ({
+        buttons: 0, stopped: false, prevented: false, immediate: false,
+        stopPropagation() { this.stopped = true; },
+        stopImmediatePropagation() { this.immediate = true; this.stopped = true; },
+        preventDefault() { this.prevented = true; },
+        ...ev,
+    });
+    const fire = (into, type, ev) => {
+        const e = event({ type, ...ev });
+        (into[type] || []).filter((l) => l.capture || type === 'blur').forEach((l) => l.fn(e));
+        return e;
+    };
     // The canvas below a 40 px top bar, shown at 1280x960: twice the 640x480 layout.
     const canvas = { id: 'canvas', getBoundingClientRect: () => ({ left: 0, top: 40, width: 1280, height: 960 }) };
-    const onGame = (type, ev = {}) => fire(f.docListeners, type, { target: canvas, buttons: 0, ...ev });
+    const onGame = (type, ev = {}) => fire(f.docListeners, type, { target: canvas, ...ev });
+    const onBar = (type, ev = {}) => fire(f.docListeners, type, { target: { id: 'muBtnInfo' }, clientX: 600, clientY: 10, ...ev });
+    const key = (ev) => fire(f.winListeners, 'keydown', { ctrlKey: false, metaKey: false, altKey: false, repeat: false, target: {}, ...ev });
     // `ms` of a 60 Hz screen. Frame timestamps come from the page clock, as
     // performance.now() and requestAnimationFrame share one clock in browsers.
     const play = (ms) => {
@@ -1145,82 +1209,126 @@ function loadAuto({ gateway = null } = {}) {
     };
     const count = (name, ...args) => calls.filter((c) => c[0] === name && args.every((a, i) => c[i + 1] === a)).length;
     const pump = () => workers.find((w) => w.url === 'blob:pump');
-    return { ...f, calls, text, onGame, fire, play, count, pump, clickAuto: () => clicks[0]({ preventDefault() {} }) };
+    return { ...f, calls, lbutton, text, canvasEl, game, onGame, onBar, key, fire, play, count, pump, clickAuto: () => clicks[0]({ preventDefault() {} }) };
 }
 
 for (const [mode, gateway] of [['solo', null], ['gateway', { ws: '/ws' }]]) {
-    test(`${mode} mode: Auto holds the right button and leaves the cursor where the mouse is`, () => {
+    test(`${mode} mode: F9 holds the right button on the spot the mouse points at`, () => {
         const a = loadAuto({ gateway });
         a.loop();
         a.onGame('mousemove', { clientX: 200, clientY: 140 }); // (100, 50) in the 640x480 layout
-        a.clickAuto();
+        const f9 = a.key({ key: 'F9', code: 'F9', keyCode: 120 });
+        assert.equal(f9.immediate, true, 'F9 never reaches the client');
+        assert.equal(f9.prevented, true);
         assert.equal(a.sandbox.muAutoAttackActive, true);
-        assert.deepEqual(a.calls, [['_mu_auto_attack', 0]], 'the client mode pins the cursor and drops real right clicks');
+        assert.deepEqual(a.calls, [['_mu_auto_attack', 0]], 'the client mode pins the cursor to the middle');
+        assert.deepEqual(a.lbutton, [0], 'a left button held to walk is let go: its release will not reach the game');
         assert.equal(a.text.textContent, 'Stop');
+        assert.equal(a.canvasEl.style.cursor, 'default', 'the real pointer shows over the game');
         assert.ok(a.pump(), 'the background frame timer started');
 
         a.calls.length = 0;
         a.play(500);
-        // _mu_rbutton(1) centres the cursor until _mu_cursor was called once:
-        // the first press hands over the mouse position, then nothing moves it.
+        // _mu_rbutton(1) centres the cursor unless _mu_cursor came first.
         assert.deepEqual(a.calls.slice(0, 2), [['_mu_cursor', 100, 50], ['_mu_rbutton', 1]]);
-        assert.equal(a.count('_mu_cursor'), 1, 'the skill goes where the mouse points (Elf arrows keep their direction)');
         const presses = a.count('_mu_rbutton', 1);
         assert.ok(presses >= 4 && presses <= 5, `pressed again every 120 ms (${presses} in 500 ms)`);
+        assert.equal(a.count('_mu_cursor', 100, 50), presses, 'every press on the same spot');
         assert.equal(a.count('_mu_rbutton', 0), 0);
 
-        a.clickAuto();
+        a.key({ key: 'F9', code: 'F9', keyCode: 120 });
         assert.equal(a.sandbox.muAutoAttackActive, false);
         assert.equal(a.count('_mu_rbutton', 0), 1, 'stopping releases the button');
         assert.equal(a.text.textContent, 'Auto');
+        assert.equal(a.canvasEl.style.cursor, '', 'the game draws its own cursor again');
         a.calls.length = 0;
         a.play(500);
         assert.deepEqual(a.calls, [], 'off: nothing before the frames');
     });
 }
 
-test('Auto: moving the mouse changes nothing; a left click on the game is a normal click', () => {
+test('Auto: the game gets no mouse while it is on; the top bar and the keys still work', () => {
     const a = loadAuto();
     a.loop();
-    a.clickAuto();
+    a.onGame('mousemove', { clientX: 400, clientY: 340 }); // (200, 150)
+    a.key({ key: 'F9', code: 'F9', keyCode: 120 });
     a.play(100);
 
     a.calls.length = 0;
-    a.onGame('mousemove', { clientX: 1279, clientY: 999 });
-    a.fire(a.docListeners, 'wheel', { target: { id: 'canvas' } });
+    for (const type of ['mousemove', 'mousedown', 'mouseup', 'click', 'dblclick', 'wheel', 'contextmenu', 'auxclick']) {
+        const e = a.onGame(type, { clientX: 1279, clientY: 999, button: type === 'mousedown' ? 0 : 2 });
+        assert.equal(e.stopped, true, `${type} on the game never reaches the client`);
+    }
+    assert.equal(a.onGame('mousedown', { button: 0 }).prevented, true, 'no focus or text selection either');
     a.play(500);
-    assert.equal(a.count('_mu_rbutton', 0), 0, 'no pause while the mouse moves');
+    assert.equal(a.count('_mu_rbutton', 0), 0, 'never let go');
     assert.ok(a.count('_mu_rbutton', 1) >= 4);
-    assert.deepEqual(a.calls.filter((c) => c[0] === '_mu_cursor'), [['_mu_cursor', 639, 479]],
-        'the new mouse position, once, before the next press; never the middle');
-    assert.equal(a.text.textContent, 'Stop');
+    assert.deepEqual([...new Set(a.calls.filter((c) => c[0] === '_mu_cursor').map((c) => c.join()))], ['_mu_cursor,200,150'],
+        'the spot never follows the mouse');
 
-    // Left button down on the game: the right one is let go until it comes up.
-    a.calls.length = 0;
-    a.onGame('mousedown', { button: 0, buttons: 1 });
-    a.play(400);
-    assert.deepEqual(a.calls, [['_mu_rbutton', 0]], 'released once, not pressed while the left button is down');
-    a.calls.length = 0;
-    a.fire(a.winListeners, 'mouseup', { button: 0, buttons: 0 });
-    a.play(20);
-    assert.deepEqual(a.calls, [['_mu_rbutton', 1]], 'pressed again on the next frame');
+    // The top bar is not the game: its events are left alone.
+    const bar = a.onBar('mousedown', { button: 0 });
+    assert.equal(bar.stopped, false);
+    assert.equal(a.onBar('click', { button: 0 }).stopped, false);
+    // Other keys reach the client (skills, potions).
+    assert.equal(a.key({ key: '2', code: 'Digit2', keyCode: 50 }).stopped, false);
+    assert.equal(a.key({ key: 'q', code: 'KeyQ', keyCode: 81 }).stopped, false);
+    // F9 with a modifier is not Auto.
+    assert.equal(a.key({ key: 'F9', code: 'F9', keyCode: 120, ctrlKey: true }).stopped, false);
+    assert.equal(a.sandbox.muAutoAttackActive, true);
 
-    // A real right click, or a left press off the game, does not let it go.
-    a.calls.length = 0;
-    a.onGame('mousedown', { button: 2, buttons: 2 });
-    a.fire(a.docListeners, 'mousedown', { target: { id: 'muBtnInfo' }, button: 0, buttons: 1 });
-    a.play(300);
-    assert.equal(a.count('_mu_rbutton', 0), 0);
-    assert.ok(a.count('_mu_rbutton', 1) >= 2);
-    a.fire(a.winListeners, 'mouseup', { button: 0, buttons: 0 });
+    // Off: the game gets the mouse again.
+    a.clickAuto();
+    assert.equal(a.onGame('mousemove', { clientX: 10, clientY: 50 }).stopped, false);
+    assert.equal(a.onGame('mousedown', { button: 2 }).stopped, false);
+});
 
-    // The page losing the focus mid-click (no mouseup) does not leave it let go.
-    a.onGame('mousedown', { button: 0, buttons: 1 });
+test('Auto: the button aims where the mouse last rested on the game', () => {
+    const a = loadAuto();
+    a.loop();
+    a.onGame('mousemove', { clientX: 300, clientY: 240 }); // (150, 100): rests here
+    a.play(1000);
+    // On the way to the top bar the mouse crosses the game without stopping.
+    a.onGame('mousemove', { clientX: 320, clientY: 120 });
+    a.clock.tick(20);
+    a.onGame('mousemove', { clientX: 340, clientY: 42 });
+    a.clock.tick(20);
+    a.onBar('mousemove');
+    a.clickAuto();
+    a.calls.length = 0;
+    a.play(200);
+    assert.deepEqual(a.calls.slice(0, 2), [['_mu_cursor', 150, 100], ['_mu_rbutton', 1]]);
+
+    // F9 with the mouse off the game also takes the resting spot.
+    a.clickAuto();
+    a.key({ key: 'F9', code: 'F9', keyCode: 120 });
+    a.calls.length = 0;
     a.play(100);
-    a.calls.length = 0;
-    a.fire(a.winListeners, 'blur', {});
-    a.play(20);
-    assert.deepEqual(a.calls, [['_mu_rbutton', 1]]);
+    assert.deepEqual(a.calls[0], ['_mu_cursor', 150, 100]);
+    a.clickAuto();
+
+    // Never on the game: the middle.
+    const b = loadAuto();
+    b.loop();
+    b.clickAuto();
+    b.play(100);
+    assert.deepEqual(b.calls[1], ['_mu_cursor', 320, 240]);
+});
+
+test('Auto: F9 outside the world is left to the client; inside it toggles once per press', () => {
+    const a = loadAuto();
+    a.loop();
+    a.game.set('sceneFlag', 2); // character select
+    assert.equal(a.key({ key: 'F9', code: 'F9', keyCode: 120 }).stopped, false);
+    assert.equal(a.sandbox.muAutoAttackActive, false);
+    a.game.set('sceneFlag', 5);
+    a.key({ key: 'F9', code: 'F9', keyCode: 120 });
+    assert.equal(a.key({ key: 'F9', code: 'F9', keyCode: 120, repeat: true }).stopped, true, 'a held key repeats: swallowed');
+    assert.equal(a.sandbox.muAutoAttackActive, true, 'the repeat does not toggle');
+    // Left the world while on (logout): F9 still stops it.
+    a.game.set('sceneFlag', 2);
+    a.key({ key: 'F9', code: 'F9', keyCode: 120 });
+    assert.equal(a.sandbox.muAutoAttackActive, false);
 });
 
 test('Auto: the hold is renewed every 10 minutes (the client drops one that lasts an hour)', () => {
@@ -1244,8 +1352,8 @@ test('Auto: the hold is renewed every 10 minutes (the client drops one that last
 test('Auto off: the mouse on the game changes nothing', () => {
     const a = loadAuto();
     a.loop();
-    a.onGame('mousemove');
-    a.onGame('mousedown', { button: 0, buttons: 1 });
+    assert.equal(a.onGame('mousemove').stopped, false);
+    assert.equal(a.onGame('mousedown', { button: 0, buttons: 1 }).stopped, false);
     a.fire(a.winListeners, 'mouseup', { button: 0, buttons: 0 });
     a.play(500);
     assert.deepEqual(a.calls, []);
@@ -1270,7 +1378,7 @@ test('Auto in a hidden tab: the worker timer runs the frames the browser no long
     a.calls.length = 0;
     pump.onmessage();
     assert.equal(frames.length, n + 1);
-    assert.deepEqual(a.calls, [['_mu_rbutton', 1]], 'Auto acts on that frame');
+    assert.deepEqual(a.calls, [['_mu_cursor', 320, 240], ['_mu_rbutton', 1]], 'Auto acts on that frame');
     for (let i = 0; i < 10; i++) { a.clock.tick(50); pump.onmessage(); }
     assert.equal(frames.length, n + 11, 'one frame per 50 ms tick');
     assert.ok(a.count('_mu_rbutton', 1) >= 4, 'and keeps attacking');
@@ -1288,6 +1396,164 @@ test('Auto in a hidden tab: the worker timer runs the frames the browser no long
     pump.onmessage();
     assert.equal(pump.terminated, true);
     assert.equal(frames.length, m);
+});
+
+// ── Command window (D) ──
+
+function loadCommands({ gateway = { ws: '/ws' } } = {}) {
+    const a = loadAuto({ gateway });
+    const sent = [];
+    a.sandbox.soloBridge.send = (bytes) => sent.push(Uint8Array.from(bytes));
+    const enters = [];
+    a.sandbox.muEnterKey = (down) => enters.push(down);
+    const D = (ev = {}) => a.key({ key: 'd', code: 'KeyD', keyCode: 68, ...ev });
+    const esc = () => a.key({ key: 'Escape', code: 'Escape', keyCode: 27 });
+    const win = () => a.elements.muCommandWindow;
+    const tag = () => a.elements.muCommandTag;
+    const button = (id) => win().children.find((c) => c.id === 'muCmd_' + id);
+    const pick = (id) => button(id).listeners.click({ preventDefault() {} });
+    const toast = () => a.elements.muToast && a.elements.muToast.textContent;
+    a.elements.muToast = { textContent: '', classList: { add() {}, remove() {} } };
+    return { ...a, sent, enters, D, esc, win, tag, button, pick, toast };
+}
+
+test('Command window: D opens and closes it in the world, never while a text box has the keys', () => {
+    const c = loadCommands();
+    const d = c.D();
+    assert.equal(d.immediate, true, 'D never reaches the client');
+    assert.equal(c.win().classList.contains('open'), true);
+    assert.deepEqual(c.win().children.filter((x) => x.id).map((x) => x.textContent), ['Trade', 'Party', 'Whisper', 'Guild', 'Guild War']);
+    c.D();
+    assert.equal(c.win().classList.contains('open'), false, 'D again closes it');
+    c.D();
+    assert.equal(c.esc().immediate, true, 'Esc closes it, not the game menu');
+    assert.equal(c.win().classList.contains('open'), false);
+    assert.equal(c.esc().stopped, false, 'with nothing open, Esc is the game\'s');
+
+    // The chat, the guild name, a Zen amount, a code: the d is typed.
+    for (const [field, value] of [['inputEnable', 1], ['guildInput', 1], ['imeMode', 1], ['goldInput', 1], ['errorMessage', 126], ['errorMessage', 152]]) {
+        const byte = ['guildInput', 'imeMode', 'goldInput'].includes(field);
+        if (byte) c.game.heap[GAME[field]] = value; else c.game.set(field, value);
+        assert.equal(c.D().stopped, false, `${field}=${value}: the d is typed`);
+        assert.equal(c.win().classList.contains('open'), false);
+        if (byte) c.game.heap[GAME[field]] = 0; else c.game.set(field, 0);
+    }
+    c.game.set('sceneFlag', 2);
+    assert.equal(c.D().stopped, false, 'outside the world D is the client\'s');
+    assert.equal(c.D({ ctrlKey: true }).stopped, false);
+});
+
+test('Command window: a picked command goes to the player right-clicked, never as an attack', () => {
+    const c = loadCommands();
+    c.game.put(7, { name: 'Buyer', index: 9001 });
+    c.D();
+    c.pick('trade');
+    assert.equal(c.win().classList.contains('open'), false, 'picking closes the window');
+    assert.equal(c.tag().classList.contains('open'), true, 'the command follows the mouse');
+    c.onGame('mousemove', { clientX: 500, clientY: 300 });
+    assert.equal(c.tag().style.left, '516px');
+
+    // Nobody under the mouse: kept, and the click does not attack.
+    let e = c.onGame('mousedown', { button: 2 });
+    assert.equal(e.stopped, true);
+    assert.deepEqual(c.sent, []);
+    assert.match(c.toast(), /No player there/);
+    assert.equal(c.onGame('mouseup', { button: 2 }).stopped, true, 'its release is swallowed too');
+
+    // A monster under the mouse is no player either.
+    c.game.put(8, { name: 'Spider', index: 3000, kind: 2, model: 0 });
+    c.game.hover(8);
+    c.onGame('mousedown', { button: 2 });
+    assert.deepEqual(c.sent, []);
+    // Nor is the hero.
+    c.game.hover(0);
+    c.onGame('mousedown', { button: 2 });
+    assert.deepEqual(c.sent, []);
+
+    c.game.hover(7);
+    e = c.onGame('mousedown', { button: 2 });
+    assert.equal(e.stopped, true);
+    assert.equal(c.sent.length, 1);
+    const plain = new Uint8Array(16);
+    plain.set([0xC1, 16, 0xFB, 0, 9001 >> 8, 9001 & 255]);
+    plain.set(Buffer.from('Buyer'), 6);
+    assert.deepEqual(Array.from(c.sent[0]), Array.from(proto.frameC1(plain)), 'C1 FB, chain-XORed like the client');
+    assert.match(c.toast(), /Trade: sent to Buyer/);
+    assert.equal(c.tag().classList.contains('open'), false, 'used once');
+    assert.equal(c.onGame('mousedown', { button: 2 }).stopped, false, 'the next right click attacks again');
+
+    for (const [id, action] of [['party', 1], ['guild', 2], ['war', 3]]) {
+        c.D();
+        c.pick(id);
+        c.onGame('mousedown', { button: 2 });
+        assert.equal(c.sent[c.sent.length - 1][3] ^ c.sent[c.sent.length - 1][2] ^ 0x89, action, `${id} is action ${action}`);
+    }
+
+    // Esc and D drop a picked command.
+    c.D();
+    c.pick('party');
+    c.esc();
+    assert.equal(c.tag().classList.contains('open'), false);
+    assert.equal(c.onGame('mousedown', { button: 2 }).stopped, false);
+    c.D();
+    c.pick('party');
+    c.D();
+    assert.equal(c.tag().classList.contains('open'), false, 'D drops it and opens the window');
+    assert.equal(c.win().classList.contains('open'), true);
+});
+
+test('Command window: Whisper fills the whisper box and opens the chat', () => {
+    const c = loadCommands();
+    c.game.put(3, { name: 'Friend', index: 9002 });
+    c.game.hover(3);
+    // An old name in the whisper box, and its field had the keys.
+    for (let k = 0; k < 10; k++) c.game.heap[GAME.inputText + 256 + k] = 0x41;
+    c.game.set('inputIndex', 1);
+    c.game.set('whisperOn', 0);
+    c.D();
+    c.pick('whisper');
+    c.onGame('mousedown', { button: 2 });
+    assert.equal(c.game.text(GAME.inputText + 256, 11), 'Friend');
+    assert.equal(c.game.dv.getInt32(GAME.inputLength + 4, true), 6);
+    assert.equal(c.game.get('whisperOn'), 1, 'the whisper bar is shown (F3)');
+    assert.equal(c.game.get('inputIndex'), 0, 'the message box gets the keys');
+    assert.deepEqual(c.enters, [true, false], 'Enter opens the chat');
+    assert.deepEqual(c.sent, [], 'nothing goes to the server');
+
+    // The chat already open: no Enter (it would send or close it). D is
+    // typed then, so the window was opened before the chat.
+    c.D();
+    c.pick('whisper');
+    c.game.set('inputEnable', 1);
+    c.onGame('mousedown', { button: 2 });
+    assert.equal(c.game.text(GAME.inputText + 256, 11), 'Friend');
+    assert.deepEqual(c.enters, [true, false]);
+});
+
+test('Command window: a command cannot be picked while Auto keeps the mouse', () => {
+    const c = loadCommands();
+    c.loop();
+    c.key({ key: 'F9', code: 'F9', keyCode: 120 });
+    c.D();
+    c.pick('trade');
+    assert.ok(!c.tag() || !c.tag().classList.contains('open'));
+    assert.match(c.toast(), /Stop Auto-Attack/);
+});
+
+test('the client wasm still reads the globals the page reads (web/shell_login.wasm)', () => {
+    const wasm = fs.readFileSync(path.resolve(__dirname, '..', '..', 'web', 'shell_login.wasm'));
+    const uleb = (v) => { const out = []; do { let b = v & 0x7F; v >>>= 7; if (v) b |= 0x80; out.push(b); } while (v); return out; };
+    const sleb = (v) => { const out = []; for (;;) { const b = v & 0x7F; v >>= 7; if ((v === 0 && !(b & 0x40)) || (v === -1 && (b & 0x40))) { out.push(b); return out; } out.push(b | 0x80); } };
+    const has = (bytes) => wasm.indexOf(Buffer.from(bytes)) >= 0;
+    for (const [field, addr] of Object.entries(GAME)) {
+        // i32.const 0; i32.load/load8/store <addr>, or i32.const <addr> (an array base).
+        const found = [[0x28, 2], [0x2C, 0], [0x2D, 0], [0x36, 2], [0x3A, 0]].some(([op, align]) => has([0x41, 0, op, align, ...uleb(addr)])) ||
+            has([0x41, ...sleb(addr)]);
+        assert.ok(found, `${field} (${addr}) is no longer read by the client: find its new address`);
+    }
+    // And the page uses the same numbers.
+    const ADDR = /var A = \{([\s\S]*?)\};/.exec(APP_JS)[1];
+    for (const [field, addr] of Object.entries(GAME)) assert.match(ADDR, new RegExp(`${field}: ${addr},?`), field);
 });
 
 // ── Font size for the screen (/config.ini before main() reads it) ────────────
