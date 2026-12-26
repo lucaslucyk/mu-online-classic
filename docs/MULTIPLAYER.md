@@ -380,11 +380,14 @@ These are in the shared GameServer code and data, so the solo build has them too
 
 ## Page controls
 
-- Auto-attack: `F9` or the Auto button. It holds the right button on the spot
-  the mouse points at when `F9` is pressed (with the button: where the mouse
-  last rested on the game), and the game gets no mouse at all until it stops,
-  so moving the mouse never changes the aim. The top bar and the keyboard
-  (skills, potions) keep working.
+- Auto-attack: `F9` or the Auto button. It holds the right button; the skill
+  goes where the mouse points, and left clicks on the game still work.
+- Mouse lock: `F8` or the Lock button, apart from Auto. The game's cursor
+  stays where the mouse is when `F8` is pressed (with the button: where the
+  mouse last rested on the game) and the game gets no mouse at all until it is
+  unlocked, so moving the mouse never changes Auto's aim. The top bar and the
+  keyboard (skills, potions) keep working. (`F10`/`F11` stay the client's 3D
+  camera.)
 
 ## Known limits
 
@@ -392,7 +395,7 @@ These are in the shared GameServer code and data, so the solo build has them too
   by `MU_DIFFICULTY`. The page patches the client's hardcoded six-realm table in
   memory at startup (`muKeepServerRealm` in `web/app.js`); a list sent by the
   server would need a client rebuild (Windows-only build today).
-- The Command window and `F9` read the client's state (scene, open text
+- The Command window, `F9` and `F8` read the client's state (scene, open text
   boxes, the player under the mouse, the whisper box) from fixed heap addresses
   of this build of `web/shell_login.wasm` (`window.muGame` in `web/app.js`). A
   rebuilt client moves them: `client-bridge.test.cjs` then fails until the new

@@ -751,7 +751,7 @@ test('solo mode: the Web Worker bridge is unchanged', async () => {
     const { sandbox, workers } = loadApp({ gateway: null });
     assert.equal(FakeWebSocket.instances.length, 0);
     assert.equal(workers.length, 1);
-    assert.match(workers[0].url, /^server_worker\.js\?v=login132$/);
+    assert.match(workers[0].url, /^server_worker\.js\?v=login133$/);
     await flush();
     assert.equal(workers[0].posted[0].action, 'INIT');
     sandbox.soloBridge.connect(3);
@@ -1156,6 +1156,13 @@ function loadAuto({ gateway = null } = {}) {
         addEventListener: (type, fn) => { if (type === 'click') clicks.push(fn); },
     };
     const text = { textContent: 'Auto' };
+    const lockClicks = [];
+    const lockBtn = {
+        classList: { toggle() {} },
+        setAttribute() {},
+        addEventListener: (type, fn) => { if (type === 'click') lockClicks.push(fn); },
+    };
+    const lockText = { textContent: 'Lock' };
     const canvasEl = { id: 'canvas', style: {}, addEventListener() {} };
     const workers = [];
     class PumpURL extends URL {
@@ -1164,7 +1171,7 @@ function loadAuto({ gateway = null } = {}) {
     }
     const f = loadFrames({
         gateway,
-        elements: { muBtnAutoAttack: btn, muAutoAttackText: text, canvas: canvasEl },
+        elements: { muBtnAutoAttack: btn, muAutoAttackText: text, muBtnMouseLock: lockBtn, muMouseLockText: lockText, canvas: canvasEl },
         globals: {
             Blob: class { constructor(parts) { this.parts = parts; } },
             URL: PumpURL,
@@ -1209,81 +1216,159 @@ function loadAuto({ gateway = null } = {}) {
     };
     const count = (name, ...args) => calls.filter((c) => c[0] === name && args.every((a, i) => c[i + 1] === a)).length;
     const pump = () => workers.find((w) => w.url === 'blob:pump');
-    return { ...f, calls, lbutton, text, canvasEl, game, onGame, onBar, key, fire, play, count, pump, clickAuto: () => clicks[0]({ preventDefault() {} }) };
+    return { ...f, calls, lbutton, text, lockText, canvasEl, game, onGame, onBar, key, fire, play, count, pump,
+        clickAuto: () => clicks[0]({ preventDefault() {} }), clickLock: () => lockClicks[0]({ preventDefault() {} }) };
 }
 
 for (const [mode, gateway] of [['solo', null], ['gateway', { ws: '/ws' }]]) {
-    test(`${mode} mode: F9 holds the right button on the spot the mouse points at`, () => {
+    test(`${mode} mode: Auto holds the right button and leaves the cursor where the mouse is`, () => {
         const a = loadAuto({ gateway });
         a.loop();
         a.onGame('mousemove', { clientX: 200, clientY: 140 }); // (100, 50) in the 640x480 layout
-        const f9 = a.key({ key: 'F9', code: 'F9', keyCode: 120 });
-        assert.equal(f9.immediate, true, 'F9 never reaches the client');
-        assert.equal(f9.prevented, true);
+        a.clickAuto();
         assert.equal(a.sandbox.muAutoAttackActive, true);
-        assert.deepEqual(a.calls, [['_mu_auto_attack', 0]], 'the client mode pins the cursor to the middle');
-        assert.deepEqual(a.lbutton, [0], 'a left button held to walk is let go: its release will not reach the game');
+        assert.deepEqual(a.calls, [['_mu_auto_attack', 0]], 'the client mode pins the cursor and drops real right clicks');
         assert.equal(a.text.textContent, 'Stop');
-        assert.equal(a.canvasEl.style.cursor, 'default', 'the real pointer shows over the game');
         assert.ok(a.pump(), 'the background frame timer started');
 
         a.calls.length = 0;
         a.play(500);
-        // _mu_rbutton(1) centres the cursor unless _mu_cursor came first.
+        // _mu_rbutton(1) centres the cursor until _mu_cursor was called once:
+        // the first press hands over the mouse position, then nothing moves it.
         assert.deepEqual(a.calls.slice(0, 2), [['_mu_cursor', 100, 50], ['_mu_rbutton', 1]]);
+        assert.equal(a.count('_mu_cursor'), 1, 'the skill goes where the mouse points (Elf arrows keep their direction)');
         const presses = a.count('_mu_rbutton', 1);
         assert.ok(presses >= 4 && presses <= 5, `pressed again every 120 ms (${presses} in 500 ms)`);
-        assert.equal(a.count('_mu_cursor', 100, 50), presses, 'every press on the same spot');
         assert.equal(a.count('_mu_rbutton', 0), 0);
 
-        a.key({ key: 'F9', code: 'F9', keyCode: 120 });
+        a.clickAuto();
         assert.equal(a.sandbox.muAutoAttackActive, false);
         assert.equal(a.count('_mu_rbutton', 0), 1, 'stopping releases the button');
         assert.equal(a.text.textContent, 'Auto');
-        assert.equal(a.canvasEl.style.cursor, '', 'the game draws its own cursor again');
         a.calls.length = 0;
         a.play(500);
         assert.deepEqual(a.calls, [], 'off: nothing before the frames');
     });
 }
 
-test('Auto: the game gets no mouse while it is on; the top bar and the keys still work', () => {
+test('Auto: moving the mouse changes nothing; a left click on the game is a normal click', () => {
     const a = loadAuto();
     a.loop();
-    a.onGame('mousemove', { clientX: 400, clientY: 340 }); // (200, 150)
-    a.key({ key: 'F9', code: 'F9', keyCode: 120 });
+    a.clickAuto();
     a.play(100);
 
     a.calls.length = 0;
+    assert.equal(a.onGame('mousemove', { clientX: 1279, clientY: 999 }).stopped, false, 'the game gets the mouse');
+    a.onGame('wheel');
+    a.play(500);
+    assert.equal(a.count('_mu_rbutton', 0), 0, 'no pause while the mouse moves');
+    assert.ok(a.count('_mu_rbutton', 1) >= 4);
+    assert.deepEqual(a.calls.filter((c) => c[0] === '_mu_cursor'), [['_mu_cursor', 639, 479]],
+        'the new mouse position, once, before the next press; never the middle');
+    assert.equal(a.text.textContent, 'Stop');
+
+    // Left button down on the game: the right one is let go until it comes up.
+    a.calls.length = 0;
+    a.onGame('mousedown', { button: 0, buttons: 1 });
+    a.play(400);
+    assert.deepEqual(a.calls, [['_mu_rbutton', 0]], 'released once, not pressed while the left button is down');
+    a.calls.length = 0;
+    a.fire(a.winListeners, 'mouseup', { button: 0, buttons: 0 });
+    a.play(20);
+    assert.deepEqual(a.calls, [['_mu_rbutton', 1]], 'pressed again on the next frame');
+
+    // A real right click, or a left press off the game, does not let it go.
+    a.calls.length = 0;
+    a.onGame('mousedown', { button: 2, buttons: 2 });
+    a.fire(a.docListeners, 'mousedown', { target: { id: 'muBtnInfo' }, button: 0, buttons: 1 });
+    a.play(300);
+    assert.equal(a.count('_mu_rbutton', 0), 0);
+    assert.ok(a.count('_mu_rbutton', 1) >= 2);
+    a.fire(a.winListeners, 'mouseup', { button: 0, buttons: 0 });
+
+    // The page losing the focus mid-click (no mouseup) does not leave it let go.
+    a.onGame('mousedown', { button: 0, buttons: 1 });
+    a.play(100);
+    a.calls.length = 0;
+    a.fire(a.winListeners, 'blur', {});
+    a.play(20);
+    assert.deepEqual(a.calls, [['_mu_rbutton', 1]]);
+});
+
+test('F9 toggles Auto in the world, once per press; outside it the key is the client\'s', () => {
+    const a = loadAuto();
+    a.loop();
+    a.game.set('sceneFlag', 2); // character select
+    assert.equal(a.key({ key: 'F9', code: 'F9', keyCode: 120 }).stopped, false);
+    assert.equal(a.sandbox.muAutoAttackActive, false);
+    a.game.set('sceneFlag', 5);
+    const f9 = a.key({ key: 'F9', code: 'F9', keyCode: 120 });
+    assert.equal(f9.immediate, true, 'F9 never reaches the client');
+    assert.equal(f9.prevented, true);
+    assert.equal(a.sandbox.muAutoAttackActive, true);
+    assert.equal(a.key({ key: 'F9', code: 'F9', keyCode: 120, repeat: true }).stopped, true, 'a held key repeats: swallowed');
+    assert.equal(a.sandbox.muAutoAttackActive, true, 'the repeat does not toggle');
+    assert.equal(a.sandbox.muMouseLocked, false, 'F9 does not lock the mouse');
+    assert.equal(a.onGame('mousedown', { button: 0 }).stopped, false);
+    assert.equal(a.key({ key: 'F9', code: 'F9', keyCode: 120, ctrlKey: true }).stopped, false, 'Ctrl+F9 is not Auto');
+    // Left the world while on (logout): F9 still stops it.
+    a.game.set('sceneFlag', 2);
+    a.key({ key: 'F9', code: 'F9', keyCode: 120 });
+    assert.equal(a.sandbox.muAutoAttackActive, false);
+    // F10/F11 stay the client's 3D camera.
+    a.game.set('sceneFlag', 5);
+    assert.equal(a.key({ key: 'F10', code: 'F10', keyCode: 121 }).stopped, false);
+    assert.equal(a.key({ key: 'F11', code: 'F11', keyCode: 122 }).stopped, false);
+});
+
+test('F8 locks the mouse: the cursor stays on the spot and the game gets no mouse; the top bar and keys still work', () => {
+    const a = loadAuto();
+    a.loop();
+    a.onGame('mousemove', { clientX: 400, clientY: 340 }); // (200, 150)
+    a.onGame('mousedown', { button: 0, buttons: 1 }); // walking
+    const f8 = a.key({ key: 'F8', code: 'F8', keyCode: 119 });
+    assert.equal(f8.immediate, true, 'F8 never reaches the client');
+    assert.equal(a.sandbox.muMouseLocked, true);
+    assert.deepEqual(a.lbutton, [0], 'a left button held to walk is let go: its release will not reach the game');
+    assert.deepEqual(a.calls, [['_mu_cursor', 200, 150]], 'the game cursor is put on the spot');
+    assert.equal(a.lockText.textContent, 'Unlock');
+    assert.equal(a.canvasEl.style.cursor, 'default', 'the real pointer shows over the game');
+
     for (const type of ['mousemove', 'mousedown', 'mouseup', 'click', 'dblclick', 'wheel', 'contextmenu', 'auxclick']) {
         const e = a.onGame(type, { clientX: 1279, clientY: 999, button: type === 'mousedown' ? 0 : 2 });
         assert.equal(e.stopped, true, `${type} on the game never reaches the client`);
     }
     assert.equal(a.onGame('mousedown', { button: 0 }).prevented, true, 'no focus or text selection either');
+    assert.equal(a.onBar('mousedown', { button: 0 }).stopped, false, 'the top bar is not the game');
+    assert.equal(a.onBar('click', { button: 0 }).stopped, false);
+    assert.equal(a.key({ key: '2', code: 'Digit2', keyCode: 50 }).stopped, false, 'skills');
+    assert.equal(a.key({ key: 'q', code: 'KeyQ', keyCode: 81 }).stopped, false, 'potions');
+
+    // Auto with the mouse locked: every press on the spot, a left click never pauses it.
+    a.calls.length = 0;
+    a.key({ key: 'F9', code: 'F9', keyCode: 120 });
+    a.onGame('mousedown', { button: 0, buttons: 1 });
     a.play(500);
     assert.equal(a.count('_mu_rbutton', 0), 0, 'never let go');
-    assert.ok(a.count('_mu_rbutton', 1) >= 4);
-    assert.deepEqual([...new Set(a.calls.filter((c) => c[0] === '_mu_cursor').map((c) => c.join()))], ['_mu_cursor,200,150'],
-        'the spot never follows the mouse');
+    const presses = a.count('_mu_rbutton', 1);
+    assert.ok(presses >= 4, `${presses} presses`);
+    assert.equal(a.count('_mu_cursor', 200, 150), presses, 'every press on the spot, whatever the mouse does');
+    assert.equal(a.calls.filter((c) => c[0] === '_mu_cursor').length, presses);
 
-    // The top bar is not the game: its events are left alone.
-    const bar = a.onBar('mousedown', { button: 0 });
-    assert.equal(bar.stopped, false);
-    assert.equal(a.onBar('click', { button: 0 }).stopped, false);
-    // Other keys reach the client (skills, potions).
-    assert.equal(a.key({ key: '2', code: 'Digit2', keyCode: 50 }).stopped, false);
-    assert.equal(a.key({ key: 'q', code: 'KeyQ', keyCode: 81 }).stopped, false);
-    // F9 with a modifier is not Auto.
-    assert.equal(a.key({ key: 'F9', code: 'F9', keyCode: 120, ctrlKey: true }).stopped, false);
-    assert.equal(a.sandbox.muAutoAttackActive, true);
-
-    // Off: the game gets the mouse again.
-    a.clickAuto();
+    // Unlocked: the game gets the mouse again and Auto follows it.
+    a.fire(a.winListeners, 'mouseup', { button: 0, buttons: 0 });
+    a.key({ key: 'F8', code: 'F8', keyCode: 119 });
+    assert.equal(a.sandbox.muMouseLocked, false);
+    assert.equal(a.lockText.textContent, 'Lock');
+    assert.equal(a.canvasEl.style.cursor, '');
+    assert.equal(a.sandbox.muAutoAttackActive, true, 'Auto keeps going');
     assert.equal(a.onGame('mousemove', { clientX: 10, clientY: 50 }).stopped, false);
-    assert.equal(a.onGame('mousedown', { button: 2 }).stopped, false);
+    a.calls.length = 0;
+    a.play(200);
+    assert.deepEqual(a.calls.filter((c) => c[0] === '_mu_cursor'), [['_mu_cursor', 5, 5]], 'the mouse again, once');
 });
 
-test('Auto: the button aims where the mouse last rested on the game', () => {
+test('Lock button: it locks where the mouse last rested on the game; F8 off the game too', () => {
     const a = loadAuto();
     a.loop();
     a.onGame('mousemove', { clientX: 300, clientY: 240 }); // (150, 100): rests here
@@ -1294,41 +1379,23 @@ test('Auto: the button aims where the mouse last rested on the game', () => {
     a.onGame('mousemove', { clientX: 340, clientY: 42 });
     a.clock.tick(20);
     a.onBar('mousemove');
-    a.clickAuto();
+    a.clickLock();
+    assert.equal(a.sandbox.muMouseLocked, true);
+    assert.deepEqual(a.calls, [['_mu_cursor', 150, 100]]);
+    a.clickLock();
     a.calls.length = 0;
-    a.play(200);
-    assert.deepEqual(a.calls.slice(0, 2), [['_mu_cursor', 150, 100], ['_mu_rbutton', 1]]);
+    a.key({ key: 'F8', code: 'F8', keyCode: 119 });
+    assert.deepEqual(a.calls, [['_mu_cursor', 150, 100]], 'F8 with the mouse on the top bar');
+    a.clickLock();
 
-    // F9 with the mouse off the game also takes the resting spot.
-    a.clickAuto();
-    a.key({ key: 'F9', code: 'F9', keyCode: 120 });
-    a.calls.length = 0;
-    a.play(100);
-    assert.deepEqual(a.calls[0], ['_mu_cursor', 150, 100]);
-    a.clickAuto();
-
-    // Never on the game: the middle.
+    // Never on the game: the middle. Outside the world F8 is left alone.
     const b = loadAuto();
-    b.loop();
-    b.clickAuto();
-    b.play(100);
-    assert.deepEqual(b.calls[1], ['_mu_cursor', 320, 240]);
-});
-
-test('Auto: F9 outside the world is left to the client; inside it toggles once per press', () => {
-    const a = loadAuto();
-    a.loop();
-    a.game.set('sceneFlag', 2); // character select
-    assert.equal(a.key({ key: 'F9', code: 'F9', keyCode: 120 }).stopped, false);
-    assert.equal(a.sandbox.muAutoAttackActive, false);
-    a.game.set('sceneFlag', 5);
-    a.key({ key: 'F9', code: 'F9', keyCode: 120 });
-    assert.equal(a.key({ key: 'F9', code: 'F9', keyCode: 120, repeat: true }).stopped, true, 'a held key repeats: swallowed');
-    assert.equal(a.sandbox.muAutoAttackActive, true, 'the repeat does not toggle');
-    // Left the world while on (logout): F9 still stops it.
-    a.game.set('sceneFlag', 2);
-    a.key({ key: 'F9', code: 'F9', keyCode: 120 });
-    assert.equal(a.sandbox.muAutoAttackActive, false);
+    b.clickLock();
+    assert.deepEqual(b.calls, [['_mu_cursor', 320, 240]]);
+    b.clickLock();
+    b.game.set('sceneFlag', 2);
+    assert.equal(b.key({ key: 'F8', code: 'F8', keyCode: 119 }).stopped, false);
+    assert.equal(b.sandbox.muMouseLocked, false);
 });
 
 test('Auto: the hold is renewed every 10 minutes (the client drops one that lasts an hour)', () => {
@@ -1378,7 +1445,7 @@ test('Auto in a hidden tab: the worker timer runs the frames the browser no long
     a.calls.length = 0;
     pump.onmessage();
     assert.equal(frames.length, n + 1);
-    assert.deepEqual(a.calls, [['_mu_cursor', 320, 240], ['_mu_rbutton', 1]], 'Auto acts on that frame');
+    assert.deepEqual(a.calls, [['_mu_rbutton', 1]], 'Auto acts on that frame');
     for (let i = 0; i < 10; i++) { a.clock.tick(50); pump.onmessage(); }
     assert.equal(frames.length, n + 11, 'one frame per 50 ms tick');
     assert.ok(a.count('_mu_rbutton', 1) >= 4, 'and keeps attacking');
@@ -1530,14 +1597,19 @@ test('Command window: Whisper fills the whisper box and opens the chat', () => {
     assert.deepEqual(c.enters, [true, false]);
 });
 
-test('Command window: a command cannot be picked while Auto keeps the mouse', () => {
+test('Command window: a command cannot be picked while the mouse is locked; Auto alone is fine', () => {
     const c = loadCommands();
     c.loop();
-    c.key({ key: 'F9', code: 'F9', keyCode: 120 });
+    c.key({ key: 'F8', code: 'F8', keyCode: 119 });
     c.D();
     c.pick('trade');
     assert.ok(!c.tag() || !c.tag().classList.contains('open'));
-    assert.match(c.toast(), /Stop Auto-Attack/);
+    assert.match(c.toast(), /Unlock the mouse \(F8\)/);
+    c.key({ key: 'F8', code: 'F8', keyCode: 119 });
+    c.key({ key: 'F9', code: 'F9', keyCode: 120 });
+    c.D();
+    c.pick('trade');
+    assert.equal(c.tag().classList.contains('open'), true);
 });
 
 test('the client wasm still reads the globals the page reads (web/shell_login.wasm)', () => {

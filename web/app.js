@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const BUILD_VERSION = window.BUILD_VERSION = 'login132';
+const BUILD_VERSION = window.BUILD_VERSION = 'login133';
 
 // ── 1. Virtual Touch Controls & On-Screen Keyboard ──────────────────────────
 
@@ -1486,42 +1486,50 @@ window.muShowToast = function (msg, duration) {
   };
 })();
 
-// Auto: holds the right button for the player, aimed at one spot of the game.
-// - F9 or the Auto button turns it on and off. The spot is where the mouse is
-//   on the game when F9 is pressed; with the button (the mouse is on the top
-//   bar then) it is where the mouse last rested on the game.
-// - While it is on, the game gets no mouse at all: the cursor stays on that
-//   spot and clicks on the game do nothing, so moving the mouse never changes
-//   the aim. The top bar (Auto, Stats, Info...) and the keyboard (skills 1-9,
-//   potions Q/W/E) keep working. The real pointer shows over the game.
-// - The skill goes to the spot, as with the real button held there: the client
-//   re-picks the target under the cursor while it is down
-//   (src/client/src/Input/Mouse_Hover.cpp), so monsters that walk under it are
-//   hit and an Elf's arrows keep that direction.
+// Auto: holds the right button for the player (F9 or the Auto button). The
+// skill goes where the mouse points, as with the real button held (the client
+// re-picks the target under the cursor while it is down:
+// src/client/src/Input/Mouse_Hover.cpp), so an Elf's arrows keep the
+// direction the player aims.
+// - Moving the mouse does not stop it, and it stays on until it is toggled
+//   again.
+// - Left clicks on the game stay normal clicks (walk, loot, windows): the
+//   right button is let go while the left one is down and pressed again on
+//   the first frame after it comes up.
 // - It keeps going with the tab hidden or the window covered: section 9 runs
 //   the frames while window.muKeepRunning() is true.
+// Mouse lock (F8 or the Lock button), apart from Auto: the game's cursor stays
+// on one spot and the game gets no mouse at all (moves, clicks, wheel), so
+// moving the mouse never changes Auto's aim. The spot is where the mouse is on
+// the game when F8 is pressed; with the button (the mouse is on the top bar
+// then) it is where the mouse last rested on the game. The top bar and the
+// keyboard keep working, and the real pointer shows over the game.
 // The client's own Auto mode (_mu_auto_attack) pins the cursor to the middle
-// of the screen every frame, so it stays off. _mu_rbutton(1) also puts the
-// cursor in the middle unless _mu_cursor was called (shell_login.cpp
-// g_cursorSet): each press hands the client the spot first.
+// of the screen every frame and drops real right clicks, so it stays off.
+// _mu_rbutton(1) also puts the cursor in the middle unless _mu_cursor was
+// called once (shell_login.cpp g_cursorSet): before a press the page hands the
+// client the mouse's own position (or the locked spot), computed as the
+// client's note_mouse does, whenever it changed since the last press.
 // Right before each frame (section 9 calls window.muBeforeFrame) the page
 // presses the right button again every AUTO_PRESS_MS (a press while it is
-// already down changes nothing). The client drops a hold that lasts an hour
-// (Combat.cpp, 3600 s), so every AUTO_RENEW_MS the button is let go for
-// AUTO_GAP_MS, enough for logic steps (40 ms each) to see it up and restart
-// that count.
+// already down changes nothing; it restores it after a real right click's
+// release). The client drops a hold that lasts an hour (Combat.cpp, 3600 s),
+// so every AUTO_RENEW_MS the button is let go for AUTO_GAP_MS, enough for
+// logic steps (40 ms each) to see it up and restart that count.
 (function () {
   var AUTO_PRESS_MS = 120, AUTO_RENEW_MS = 10 * 60 * 1000, AUTO_GAP_MS = 150;
   var REST_MS = 300; // the mouse still for this long on the game is "resting"
-  var active = false, down = false;
+  var active = false, down = false, locked = false;
   var lastPress = -Infinity, heldSince = -Infinity, gapUntil = -Infinity;
-  var mouseX = -1, mouseY = -1, overGame = false, lastMoveAt = -Infinity;
-  var restX = -1, restY = -1;
-  var spotX = 320, spotY = 240;
+  var left = false;
+  var mouseX = -1, mouseY = -1, moved = false; // the mouse on the game, 640x480 layout
+  var overGame = false, lastMoveAt = -Infinity, restX = -1, restY = -1;
+  var spotX = 320, spotY = 240; // the locked spot
   var now = (typeof performance !== 'undefined' && performance.now)
     ? function () { return performance.now(); } : function () { return Date.now(); };
 
   window.muAutoAttackActive = false;
+  window.muMouseLocked = false;
   window.muKeepRunning = function () { return active; };
 
   function rbutton(M, on) {
@@ -1540,9 +1548,22 @@ window.muShowToast = function (msg, duration) {
     if (textSpan) textSpan.textContent = active ? 'Stop' : 'Auto';
     if (btn) btn.title = active
       ? 'Stop Auto-Attack (F9)'
-      : 'Start Auto-Attack (F9): holds the right button on the spot the mouse points at. Keeps going in the background.';
+      : 'Start Auto-Attack (F9): holds the right button; the skill goes where the mouse points. Keeps going in the background.';
+  }
+
+  function showLock() {
+    var btn = document.getElementById('muBtnMouseLock');
+    if (btn) {
+      if (btn.classList) btn.classList.toggle('active', locked);
+      if (btn.setAttribute) btn.setAttribute('aria-pressed', locked ? 'true' : 'false');
+      btn.title = locked
+        ? 'Unlock the mouse (F8): the game gets the mouse again'
+        : 'Lock the mouse (F8): the game cursor stays where it is and the game ignores the mouse';
+    }
+    var text = document.getElementById('muMouseLockText');
+    if (text) text.textContent = locked ? 'Unlock' : 'Lock';
     var canvas = document.getElementById('canvas');
-    if (canvas && canvas.style) canvas.style.cursor = active ? 'default' : '';
+    if (canvas && canvas.style) canvas.style.cursor = locked ? 'default' : '';
   }
 
   window.muBeforeFrame = function () {
@@ -1550,7 +1571,7 @@ window.muShowToast = function (msg, duration) {
     var M = window.Module;
     if (!M || !M._mu_rbutton) return;
     var t = now();
-    if (t < gapUntil) {
+    if ((left && !locked) || t < gapUntil) {
       if (down) rbutton(M, false);
       return;
     }
@@ -1561,34 +1582,54 @@ window.muShowToast = function (msg, duration) {
     }
     if (!down) heldSince = t;
     if (!down || t - lastPress >= AUTO_PRESS_MS) {
-      if (M._mu_cursor) M._mu_cursor(spotX, spotY);
+      if (locked) {
+        if (M._mu_cursor) M._mu_cursor(spotX, spotY);
+      } else if (moved && M._mu_cursor) {
+        M._mu_cursor(mouseX, mouseY);
+      }
+      moved = false;
       rbutton(M, true);
       lastPress = t;
     }
   };
 
-  // fromKey: F9, so the mouse is where the player aims (if it is on the game).
-  window.muToggleAutoAttack = function (fromKey) {
+  window.muToggleAutoAttack = function () {
     active = !active;
     window.muAutoAttackActive = active;
     lastPress = -Infinity;
     gapUntil = -Infinity;
-    if (active) {
-      if (fromKey && overGame && mouseX >= 0) { spotX = mouseX; spotY = mouseY; }
-      else if (restX >= 0) { spotX = restX; spotY = restY; }
-      else if (mouseX >= 0) { spotX = mouseX; spotY = mouseY; }
-      else { spotX = 320; spotY = 240; }
-    }
+    moved = mouseX >= 0; // the first press hands over the mouse position
     var M = window.Module;
-    // A left button held on the game (walking) would never see its release.
-    if (active && M && M._mu_lbutton) M._mu_lbutton(0);
     if (M && M._mu_auto_attack) M._mu_auto_attack(0); // the client's pinning mode, see above
     if (!active && M && M._mu_rbutton) rbutton(M, false);
     if (active && window.muFramePump) window.muFramePump.start();
     showState();
     window.muShowToast(active
-      ? 'Auto-Attack: ON (F9 stops it). The game ignores the mouse until then.'
+      ? 'Auto-Attack: ON (F9). The skill goes where the mouse points; F8 locks the mouse.'
       : 'Auto-Attack: STOPPED');
+  };
+
+  // fromKey: F8, so the mouse is where the player aims (if it is on the game).
+  window.muToggleMouseLock = function (fromKey) {
+    locked = !locked;
+    window.muMouseLocked = locked;
+    var M = window.Module;
+    if (locked) {
+      if (fromKey && overGame && mouseX >= 0) { spotX = mouseX; spotY = mouseY; }
+      else if (restX >= 0) { spotX = restX; spotY = restY; }
+      else if (mouseX >= 0) { spotX = mouseX; spotY = mouseY; }
+      else { spotX = 320; spotY = 240; }
+      // A left button held on the game (walking) would never see its release.
+      if (M && M._mu_lbutton) M._mu_lbutton(0);
+      left = false;
+      if (M && M._mu_cursor) M._mu_cursor(spotX, spotY);
+    } else {
+      moved = mouseX >= 0; // Auto's next press hands over where the mouse is now
+    }
+    showLock();
+    window.muShowToast(locked
+      ? 'Mouse locked (F8 unlocks it): the game ignores the mouse; the top bar still works.'
+      : 'Mouse unlocked');
   };
 
   // Where the mouse is on the game, as src/client/browser/shell_login.cpp
@@ -1608,36 +1649,48 @@ window.muShowToast = function (msg, duration) {
     mouseX = x;
     mouseY = y;
     lastMoveAt = t;
+    moved = true;
   }
 
-  // The mouse on the game. These capture listeners on document run before the
-  // client's canvas handlers (registered on the canvas itself): while Auto is
-  // on they keep every mouse event away from the game.
-  var BLOCK = ['mousemove', 'mousedown', 'mouseup', 'click', 'dblclick', 'wheel', 'contextmenu', 'auxclick'];
+  // The mouse and the left button on the game. These capture listeners on
+  // document run before the client's canvas handlers (registered on the
+  // canvas itself). Unlocked they only watch; locked they keep every mouse
+  // event away from the game.
+  var EVENTS = ['mousemove', 'mousedown', 'mouseup', 'click', 'dblclick', 'wheel', 'contextmenu', 'auxclick'];
   function onMouse(ev) {
     var onGame = !!(ev && ev.target && ev.target.id === 'canvas');
     if (ev && (ev.type === 'mousemove' || ev.type === 'mousedown')) {
       overGame = onGame;
-      if (onGame && !active) track(ev);
+      if (onGame && !locked) track(ev);
     }
-    if (active && onGame) {
+    if (locked && onGame) {
       if (ev.stopPropagation) ev.stopPropagation();
       if (ev.type !== 'mousemove' && ev.type !== 'wheel' && ev.preventDefault) ev.preventDefault();
+      return;
     }
+    if (ev && ev.type === 'mousedown' && ev.button === 0 && onGame) left = true;
   }
   if (document.addEventListener) {
-    for (var i = 0; i < BLOCK.length; i++) document.addEventListener(BLOCK[i], onMouse, true);
+    for (var i = 0; i < EVENTS.length; i++) document.addEventListener(EVENTS[i], onMouse, true);
   }
-
-  // F9. Registered before main() adds the client's window capture listener,
-  // so it runs first (as the paste listener of section 7).
   if (window.addEventListener) {
+    window.addEventListener('mouseup', function (ev) {
+      if (!ev || ev.button === 0) left = false;
+    }, true);
+    window.addEventListener('blur', function () { left = false; });
+
+    // F9 and F8. Registered before main() adds the client's window capture
+    // listener, so they run first (as the paste listener of section 7). The
+    // client uses neither (F10/F11 are its 3D camera).
     window.addEventListener('keydown', function (e) {
-      if (!(e.key === 'F9' || e.keyCode === 120) || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (!active && !(window.muGame && window.muGame.inWorld())) return;
+      var f9 = e.key === 'F9' || e.keyCode === 120, f8 = e.key === 'F8' || e.keyCode === 119;
+      if (!(f9 || f8) || e.ctrlKey || e.metaKey || e.altKey) return;
+      var on = f9 ? active : locked;
+      if (!on && !(window.muGame && window.muGame.inWorld())) return;
       e.stopImmediatePropagation();
       e.preventDefault();
-      if (!e.repeat) window.muToggleAutoAttack(true);
+      if (e.repeat) return;
+      if (f9) window.muToggleAutoAttack(); else window.muToggleMouseLock(true);
     }, true);
   }
 })();
@@ -1743,8 +1796,8 @@ window.muShowToast = function (msg, duration) {
 
   function pick(c) {
     close();
-    if (window.muAutoAttackActive) {
-      window.muShowToast('Stop Auto-Attack (F9) first: it keeps the mouse away from the game.');
+    if (window.muMouseLocked) {
+      window.muShowToast('Unlock the mouse (F8) first: the game gets no right click while it is locked.');
       return;
     }
     setPending(c);
@@ -1961,6 +2014,14 @@ window.muInstallTopBar = function () {
     btnAuto.addEventListener('click', function (e) {
       e.preventDefault();
       window.muToggleAutoAttack();
+    });
+  }
+
+  var btnLock = document.getElementById('muBtnMouseLock');
+  if (btnLock) {
+    btnLock.addEventListener('click', function (e) {
+      e.preventDefault();
+      window.muToggleMouseLock(false);
     });
   }
 

@@ -55,7 +55,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png?v=2">
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png?v=2">
     <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2">
-    <link rel="manifest" href="manifest.webmanifest?v=login132">
+    <link rel="manifest" href="manifest.webmanifest?v=login133">
     <meta name="theme-color" content="#08090d">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -70,7 +70,7 @@
         document.head.appendChild(link);
       })();
     </script>
-    <link rel="stylesheet" href="style.css?v=login132">
+    <link rel="stylesheet" href="style.css?v=login133">
   </head>
   <body>
     <!-- Fullscreen MU Preloader -->
@@ -160,7 +160,7 @@
         <div class="mu-top-sep"></div>
 
         <!-- Auto-Attack Play / Stop Toggle Button -->
-        <button id="muBtnAutoAttack" class="mu-top-btn mu-btn-auto" type="button" title="Start Auto-Attack (F9): holds the right button on the spot the mouse points at. Keeps going in the background." aria-label="Auto-Attack Toggle">
+        <button id="muBtnAutoAttack" class="mu-top-btn mu-btn-auto" type="button" title="Start Auto-Attack (F9): holds the right button; the skill goes where the mouse points. Keeps going in the background." aria-label="Auto-Attack Toggle">
           <!-- Play Icon (idle) -->
           <svg class="mu-btn-icon mu-icon-play" viewBox="0 0 24 24" fill="currentColor">
             <polygon points="6 4 20 12 6 20 6 4"></polygon>
@@ -170,6 +170,15 @@
             <rect x="5" y="5" width="14" height="14" rx="2"></rect>
           </svg>
           <span class="mu-btn-text" id="muAutoAttackText">Auto</span>
+        </button>
+
+        <!-- Mouse Lock Toggle Button (web/app.js section 4b) -->
+        <button id="muBtnMouseLock" class="mu-top-btn mu-btn-lock" type="button" title="Lock the mouse (F8): the game cursor stays where it is and the game ignores the mouse" aria-label="Mouse Lock Toggle" aria-pressed="false">
+          <svg class="mu-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="5" y="11" width="14" height="10" rx="2"></rect>
+            <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+          </svg>
+          <span class="mu-btn-text" id="muMouseLockText">Lock</span>
         </button>
 
         <!-- Performance Panel Toggle Button -->
@@ -288,7 +297,8 @@
                 <ul class="mu-hotkey-list">
                   <li><span class="mu-key-combo"><kbd>Left Click</kbd></span><span>Move, pick up items, interact with NPCs</span></li>
                   <li><span class="mu-key-combo"><kbd>Right Click</kbd></span><span>Cast selected spell or combat skill</span></li>
-                  <li><span class="mu-key-combo"><kbd>F9</kbd> or <kbd>Auto</kbd></span><span>Auto-attack on the spot the mouse points at; the game ignores the mouse until it stops</span></li>
+                  <li><span class="mu-key-combo"><kbd>F9</kbd> or <kbd>Auto</kbd></span><span>Auto-attack: holds the right button; the skill goes where the mouse points</span></li>
+                  <li><span class="mu-key-combo"><kbd>F8</kbd> or <kbd>Lock</kbd></span><span>Lock the mouse: the game cursor stays put and the game ignores the mouse (the top bar still works)</span></li>
                   <li><span class="mu-key-combo"><kbd>Ctrl</kbd> + <kbd>Click</kbd></span><span>Player vs Player (PvP) attack force mode</span></li>
                 </ul>
               </div>
@@ -720,15 +730,15 @@
     </div>
 
     <!-- Unthrottled Background Worker Timer (AFK Progression Support) -->
-    <script src="bg_timer.js?v=login132"></script>
+    <script src="bg_timer.js?v=login133"></script>
 
     <!-- Preloader Lifecycle & Dynamic Particles -->
-    <script src="preloader.js?v=login132"></script>
+    <script src="preloader.js?v=login133"></script>
 
     <!-- Application Controller & Client/Server Worker Bridge -->
-    <script src="app.js?v=login132"></script>
+    <script src="app.js?v=login133"></script>
 
     <!-- WebGL2 WebAssembly Game Client Core -->
-    <script async type="text/javascript" src="shell_login.js?t=login132"></script>
+    <script async type="text/javascript" src="shell_login.js?t=login133"></script>
   </body>
 </html>
