@@ -366,6 +366,22 @@ These are in the shared GameServer code and data, so the solo build has them too
   Event.dat`): there are no account levels, it took the Stones for nothing.
 - A chat command the server does not have answers "Unknown command" instead of
   doing nothing.
+- Command window (`D` in the game, `web/app.js` section 4c): Trade, Party,
+  Whisper, Guild (ask to join that player's guild) and Guild War, sent to the
+  player you right-click. The page sends a plain `C1 FB { action, index, name }`
+  frame and the GameServer runs the same handler as the client's own request
+  (`CGCommandWindowRecv` in `src/server/GameServer/Protocol.cpp`); a name that
+  no longer matches the index gets "That player is no longer here". Whisper
+  only fills the chat's whisper box. The client has no Follow, Duel, Friend or
+  Alliance, so the window does not offer them.
+
+## Page controls
+
+- Auto-attack: `F9` or the Auto button. It holds the right button on the spot
+  the mouse points at when `F9` is pressed (with the button: where the mouse
+  last rested on the game), and the game gets no mouse at all until it stops,
+  so moving the mouse never changes the aim. The top bar and the keyboard
+  (skills, potions) keep working.
 
 ## Known limits
 
@@ -373,6 +389,11 @@ These are in the shared GameServer code and data, so the solo build has them too
   by `MU_DIFFICULTY`. The page patches the client's hardcoded six-realm table in
   memory at startup (`muKeepServerRealm` in `web/app.js`); a list sent by the
   server would need a client rebuild (Windows-only build today).
+- The Command window and `F9` read the client's state (scene, open text
+  boxes, the player under the mouse, the whisper box) from fixed heap addresses
+  of this build of `web/shell_login.wasm` (`window.muGame` in `web/app.js`). A
+  rebuilt client moves them: `client-bridge.test.cjs` then fails until the new
+  addresses are put in (`llvm-objdump -d` shows them; see the comment there).
 - The in-game Save/Import/Export buttons are hidden; saves are server-side.
 - Password mode: sessions are in memory; a restart logs everybody out. A
   password change with `--set-password` does not end sessions already open until
