@@ -9,5 +9,5 @@ end
 
 1
 //Item	MinLvl	MaxLvl	Skill	Luck	Opt	Exce	Comment
-14,016	0	0	0	0	0	0	// Jewel of Life
+14,011	12	12	0	0	0	0	// Box of Kundun +5
 end
