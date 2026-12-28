@@ -1126,15 +1126,18 @@ test('/bingostart draws the Golden Archer Bingo now and the winner gets the Kund
 
     // The prize: one Box of Kundun (14,11 = item 459) of each level, +1 (8) to +5 (12).
     await waitFor(B, from, /'Golden Archer Bingo' finished/, 4);
+    for (let i = 0; i < 30; i++) srv.tick(100); // the viewport timer sends the new map items
     const levels = new Set();
-    for (const d of srv.framesFor(B, from).filter((f) => f && f.head === 0x20)) {
+    const items = srv.framesFor(B, from).filter((f) => f && f.head === 0x20);
+    for (const d of items) {
         const p = Buffer.from(d.payload);
         for (let i = 0, o = 5; i < p[4]; i++, o += 12) {
             const item = p.subarray(o + 4, o + 12);
             if (item[0] === (459 & 0xFF) && (item[3] & 0x80) !== 0) levels.add((item[1] >> 3) & 0x0F);
         }
     }
-    assert.deepEqual([...levels].sort((a, b) => a - b), [8, 9, 10, 11, 12], 'the five Kundun boxes drop');
+    assert.deepEqual([...levels].sort((a, b) => a - b), [8, 9, 10, 11, 12],
+        `the five Kundun boxes drop; C2 20 frames: ${items.map((d) => Buffer.from(d.payload).toString('hex')).join(' ') || 'none'}`);
 
     const end = await waitFor(B, from, /'Golden Archer Bingo' finished/, 4);
     assert.match(end, /'Golden Archer Bingo' finished/, 'the draw ends once its winner is paid');
