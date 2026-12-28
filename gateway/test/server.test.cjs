@@ -1034,13 +1034,21 @@ test('/bingostart draws the Golden Archer Bingo now and the winner gets the Kund
         '//Account\tName\tLevel\n"alice"\t"GmAlice"\t1\nend\n');
     // The daily 22:31 draw must not run on its own (schedule it in 2000 only),
     // and the Archer comes next to the Lorencia start instead of Tarkan.
+    // The start (gate 17, a random spot in 133..151 x 118..135) shrinks to
+    // 140..142 x 125..127 so bob can talk to the Archer (5 tiles or less)
+    // without a teleport, which holds his viewport until a client confirms it.
+    const gates = path.join(dataDir, 'Move', 'Gate.txt');
+    const gateText = fs.readFileSync(gates, 'latin1');
+    const start = /^17\t0\t0\t133\t118\t151\t135\t/m;
+    assert.match(gateText, start);
+    fs.writeFileSync(gates, gateText.replace(start, '17\t0\t0\t140\t125\t142\t127\t'), 'latin1');
     const dat = path.join(dataDir, 'Event', 'GoldenArcherBingo.dat');
     let text = fs.readFileSync(dat, 'latin1');
     const daily = /^\*\s+\*\s+\*\s+\*\s+22\s+31\s+0\s*$/m;
     const place = /^8\s+242\s+52\s+1\s*$/m;
     assert.match(text, daily);
     assert.match(text, place);
-    text = text.replace(daily, '2000\t1\t1\t*\t22\t31\t0').replace(place, '0\t131\t128\t1');
+    text = text.replace(daily, '2000\t1\t1\t*\t22\t31\t0').replace(place, '0\t141\t123\t1');
     fs.writeFileSync(dat, text, 'latin1');
     // bob registered one lucky number (archer_<account>.dat: counts, current
     // number, registered count, then 13 bytes per registered number).
@@ -1092,7 +1100,7 @@ test('/bingostart draws the Golden Archer Bingo now and the winner gets the Kund
     for (const index of [A, B]) {
         const got = await waitFor(index, from, /Archer will be at/, 6);
         assert.match(got, /'Golden Archer Bingo' started/, `${index} sees the start`);
-        assert.match(got, /\[Golden Archer Bingo\] Archer will be at Lorencia \(131,128\) for 5 minutes/);
+        assert.match(got, /\[Golden Archer Bingo\] Archer will be at Lorencia \(141,123\) for 5 minutes/);
     }
     from = command(A, 'GmAlice', '/bingostart');
     assert.match(srv.textFor(A, from), /The Bingo is already running/);
@@ -1102,13 +1110,10 @@ test('/bingostart draws the Golden Archer Bingo now and the winner gets the Kund
     for (const d of srv.framesFor(B, 0).filter((f) => f && f.head === 0x13)) {
         const p = Buffer.from(d.payload);
         for (let i = 0, o = 5; i < p[4]; i++, o += 12) {
-            if (p[o + 2] === 236 && p[o + 6] === 131 && p[o + 7] === 128) npc = ((p[o] & 0x7F) << 8) | p[o + 1];
+            if (p[o + 2] === 236 && p[o + 6] === 141 && p[o + 7] === 123) npc = ((p[o] & 0x7F) << 8) | p[o + 1];
         }
     }
     assert.ok(npc > 0, 'the Bingo Archer is in the viewport');
-    // The Lorencia start is a random spot in 133..151 x 118..135; talking needs 5 tiles or less.
-    command(A, 'GmAlice', '/gmove BobDK 0 131 130');
-    for (let i = 0; i < 10; i++) srv.tick(100);
     from = srv.frames.length;
     assert.equal(srv.sendC1(B, Uint8Array.of(0xC1, 5, 0x30, npc >> 8, npc & 0xFF)), 1);
     const open = srv.framesFor(B, from).filter((d) => d && d.head === 0x94);
