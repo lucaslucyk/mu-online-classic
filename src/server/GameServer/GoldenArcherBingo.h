@@ -145,6 +145,8 @@ public:
 
 	void StartGoldenArcherBingo();
 
+	int StartNow(int minutes);
+
 private:
 
 	GOLDEN_ARCHER_BINGO_INFO m_GoldenArcherBingoInfo;

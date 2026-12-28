@@ -20,6 +20,7 @@
 #include "Util.h"
 #include "Monster.h"
 #include "InvasionManager.h"
+#include "GoldenArcherBingo.h"
 
 CCommandManager gCommandManager;
 
@@ -339,6 +340,7 @@ bool CCommandManager::ManagementCore(LPOBJ lpObj, char* message)
 		case COMMAND_GM_MAKEMOB:
 		case COMMAND_GM_TAMASTART:
 		case COMMAND_GM_HHSTART:
+		case COMMAND_GM_BINGOSTART:
 		case COMMAND_GM:
 		{
 			if (gGameMaster.CheckGameMasterLevel(lpObj, 1) == false)
@@ -618,6 +620,13 @@ bool CCommandManager::ManagementCore(LPOBJ lpObj, char* message)
 		case COMMAND_GM_HHSTART:
 		{
 			this->CommandGMHappyHourStart(lpObj, argument);
+
+			break;
+		}
+
+		case COMMAND_GM_BINGOSTART:
+		{
+			this->CommandGMBingoStart(lpObj, argument);
 
 			break;
 		}
@@ -2475,4 +2484,56 @@ void CCommandManager::CommandGMHappyHourStart(LPOBJ lpObj, char* arg)
 	}
 
 	gLog.Output(LOG_COMMAND, "[CommandHappyHourStart][%s][%s] - (Minutes: %d)", lpObj->Account, lpObj->Name, minutes);
+}
+
+// /bingostart [minutes]: draws the Golden Archer Bingo now, or in 1..60 minutes
+// (the usual "will start in" warnings), outside Event/GoldenArcherBingo.dat.
+void CCommandManager::CommandGMBingoStart(LPOBJ lpObj, char* arg)
+{
+	char text[16] = { 0 };
+
+	this->GetString(arg, text, sizeof(text), 0);
+
+	bool digits = (strlen(text) <= 2);
+
+	for (int n = 0; digits && text[n] != '\0'; n++)
+	{
+		digits = (text[n] >= '0' && text[n] <= '9');
+	}
+
+	int minutes = (text[0] == '\0') ? 0 : (digits ? atoi(text) : -1);
+
+	if (minutes < 0 || minutes > 60)
+	{
+		gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] Usage: /bingostart [0-60 minutes], no value draws now");
+
+		return;
+	}
+
+	int result = gGoldenArcherBingo.StartNow(minutes);
+
+	if (result < 0)
+	{
+		gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] The Bingo is off (GoldenArcherBingoEvent in GameServerInfo - Event.dat).");
+
+		return;
+	}
+
+	if (result == 0)
+	{
+		gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] The Bingo is already running.");
+
+		return;
+	}
+
+	if (minutes == 0)
+	{
+		gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] The Bingo draws now.");
+	}
+	else
+	{
+		gNotice.GCNoticeSend(lpObj->Index, 1, "[GM] The Bingo draws in %d minute(s).", minutes);
+	}
+
+	gLog.Output(LOG_COMMAND, "[CommandBingoStart][%s][%s] - (Minutes: %d)", lpObj->Account, lpObj->Name, minutes);
 }

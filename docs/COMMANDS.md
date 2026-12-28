@@ -33,7 +33,7 @@ Commands are typed directly into the standard in-game chat input box (press `Ent
    - [Moderation & Teleportation (`/gmove`, `/gmoveall`, `/chase`, `/bring`, `/disconnect`)](#moderation--teleportation)
    - [Item Creation & Spawning (`/make`, `/makeset`, `/drop`)](#item-creation--spawning)
    - [Monster Spawning & Morphing (`/makemob`, `/skin`)](#monster-spawning--morphing)
-   - [Events & Celebrations (`/fireworks`, `/global`, `/tamastart`, `/hhstart`)](#events--celebrations)
+   - [Events & Celebrations (`/fireworks`, `/global`, `/tamastart`, `/hhstart`, `/bingostart`)](#events--celebrations)
 5. [Appendix & Reference Tables](#5-appendix--reference-tables)
    - [Move Destinations Table](#move-destinations-table)
    - [Item Group IDs Table](#item-group-ids-table)
@@ -95,6 +95,7 @@ Commands are typed directly into the standard in-game chat input box (press `Ent
 | `/skin` | `<player> <MonsterID>` | Change player model into a monster (`0` resets to normal). |
 | `/tamastart` | *none* | Trigger the Tamachan invasion event (starts in ~2 minutes). |
 | `/hhstart` | `<minutes>` | Start the Happy Hour bonus now for 1 to 1440 minutes; `0` ends it. |
+| `/bingostart` | `[minutes]` | Draw the Golden Archer Bingo now, or in 1 to 60 minutes. |
 | `/setlevel` | `<level> [player]` | **Administrator only.** Set the level (1 to `MaxCharacterLevel`, 400 by default) of yourself or an online player; free points follow the level. |
 | `/setstats` | `<str> <agi> <vit> <ene> [player]` | **Administrator only.** Set the four base stats of yourself or an online player to exact values (class base to `MaxStatPoint`, 32767 by default). |
 
@@ -588,6 +589,17 @@ Drops an item onto the floor directly under the GM's coordinates:
 - Examples:
   - `/hhstart 15` — a 15-minute Happy Hour.
   - `/hhstart 0` — end it.
+
+#### Golden Archer Bingo Trigger (`/bingostart`)
+```text
+/bingostart [minutes]
+```
+- Draws the Golden Archer Bingo of `Event/GoldenArcherBingo.dat` outside its schedule (every day at 22:31 server time). With no value it draws now; with `<minutes>` (1 to 60) everyone gets the usual `'Golden Archer Bingo' will start in N minute(s)` warnings first.
+- The draw is the same as the scheduled one: the winners come from the registered lucky numbers, the Archer stands in Tarkan (242,52) for 5 minutes, and a winner who gives it their number gets a Box of Kundun of each level, +1 to +5. With no registered numbers, everyone sees `[Golden Archer Bingo] There were no winners.`
+- While a draw is running it answers `The Bingo is already running`. Afterwards the daily schedule goes on as before.
+- Examples:
+  - `/bingostart` — draw now.
+  - `/bingostart 5` — draw in 5 minutes.
 
 ---
 

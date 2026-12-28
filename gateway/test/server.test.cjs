@@ -1020,6 +1020,133 @@ test('/hhstart starts and ends the Happy Hour for everybody (node build)', async
     srv.disconnect(B);
 });
 
+test('/bingostart draws the Golden Archer Bingo now and the winner gets the Kundun boxes (node build)', async (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-mp-bingo-'));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const dataDir = path.join(tmp, 'Data');
+    const saveDir = path.join(tmp, 'saves');
+    const logDir = path.join(tmp, 'logs');
+    fs.cpSync(path.join(proto.REPO_DIR, 'src', 'server', 'Data'), dataDir, { recursive: true });
+    fs.mkdirSync(saveDir);
+    fs.mkdirSync(logDir);
+    // alice/GmAlice is a GameMaster (1); bob is not listed.
+    fs.writeFileSync(path.join(saveDir, 'GameMaster.txt'),
+        '//Account\tName\tLevel\n"alice"\t"GmAlice"\t1\nend\n');
+    // The daily 22:31 draw must not run on its own (schedule it in 2000 only),
+    // and the Archer comes next to the Lorencia start instead of Tarkan.
+    const dat = path.join(dataDir, 'Event', 'GoldenArcherBingo.dat');
+    let text = fs.readFileSync(dat, 'latin1');
+    const daily = /^\*\s+\*\s+\*\s+\*\s+22\s+31\s+0\s*$/m;
+    const place = /^8\s+242\s+52\s+1\s*$/m;
+    assert.match(text, daily);
+    assert.match(text, place);
+    text = text.replace(daily, '2000\t1\t1\t*\t22\t31\t0').replace(place, '0\t131\t128\t1');
+    fs.writeFileSync(dat, text, 'latin1');
+    // bob registered one lucky number (archer_<account>.dat: counts, current
+    // number, registered count, then 13 bytes per registered number).
+    const lucky = 'ABCD1234EFGH';
+    const archer = Buffer.alloc(4 * 2 + 13 + 4 + 13);
+    archer.writeInt32LE(1, 8 + 13);
+    archer.write(lucky, 8 + 13 + 4, 'latin1');
+    fs.writeFileSync(path.join(saveDir, 'archer_bob.dat'), archer);
+
+    const srv = await startServer({ dataDir, saveDir, logDir, difficulty: 1 });
+    assert.equal(srv.initResult, 1);
+    function enterWorld(ip, account, name) {
+        const index = srv.connect(ip);
+        assert.equal(login(srv, index, account), LOGIN_OK);
+        characterList(srv, index);
+        assert.equal(createCharacter(srv, index, name), 1);
+        const from = srv.frames.length;
+        assert.equal(srv.sendC1(index, proto.characterSelect(name)), 1);
+        assert.equal(srv.find(index, 0xF3, 0x03, from).length, 1, `F3 03 character info for ${name}`);
+        return index;
+    }
+    const A = enterWorld('10.0.0.1', 'alice', 'GmAlice');
+    const B = enterWorld('10.0.0.2', 'bob', 'BobDK');
+    for (let i = 0; i < 30; i++) srv.tick(100); // both reach OBJECT_PLAYING (state timer)
+    function command(index, name, message) {
+        const from = srv.frames.length;
+        assert.equal(srv.sendC1(index, proto.chat(name, message)), 1);
+        return from;
+    }
+    // CGoldenArcherBingo::MainProc runs once per real second (GetTickCount, time()).
+    async function waitFor(index, from, re, seconds) {
+        for (let i = 0; i < seconds && !re.test(srv.textFor(index, from)); i++) {
+            await new Promise((r) => setTimeout(r, 1100));
+            for (let k = 0; k < 5; k++) srv.tick(100);
+        }
+        return srv.textFor(index, from);
+    }
+
+    let from = command(B, 'BobDK', '/bingostart');
+    assert.doesNotMatch(srv.textFor(B, from), /Bingo draws/, 'a normal player is refused');
+
+    for (const bad of ['/bingostart abc', '/bingostart -1', '/bingostart 61']) {
+        from = command(A, 'GmAlice', bad);
+        assert.match(srv.textFor(A, from), /Usage: \/bingostart/, `${bad} shows the usage`);
+    }
+
+    from = command(A, 'GmAlice', '/bingostart');
+    assert.match(srv.textFor(A, from), /The Bingo draws now/);
+    for (const index of [A, B]) {
+        const got = await waitFor(index, from, /Archer will be at/, 6);
+        assert.match(got, /'Golden Archer Bingo' started/, `${index} sees the start`);
+        assert.match(got, /\[Golden Archer Bingo\] Archer will be at Lorencia \(131,128\) for 5 minutes/);
+    }
+    from = command(A, 'GmAlice', '/bingostart');
+    assert.match(srv.textFor(A, from), /The Bingo is already running/);
+
+    // bob talks to the Bingo Archer (not the fixed one at 130,127) and gives his number.
+    let npc = -1;
+    for (const d of srv.framesFor(B, 0).filter((f) => f && f.head === 0x13)) {
+        const p = Buffer.from(d.payload);
+        for (let i = 0, o = 5; i < p[4]; i++, o += 12) {
+            if (p[o + 2] === 236 && p[o + 6] === 131 && p[o + 7] === 128) npc = ((p[o] & 0x7F) << 8) | p[o + 1];
+        }
+    }
+    assert.ok(npc > 0, 'the Bingo Archer is in the viewport');
+    from = srv.frames.length;
+    assert.equal(srv.sendC1(B, Uint8Array.of(0xC1, 5, 0x30, npc >> 8, npc & 0xFF)), 1);
+    const open = srv.framesFor(B, from).filter((d) => d && d.head === 0x94);
+    assert.equal(open.length, 1, 'the Bingo Archer window opens');
+    assert.equal(Buffer.from(open[0].payload)[3], 2, 'the lucky number exchange');
+
+    from = srv.frames.length;
+    const exchange = Buffer.alloc(3 + 13);
+    exchange[0] = 0xC1; exchange[1] = exchange.length; exchange[2] = 0x9D;
+    exchange.write(lucky, 3, 'latin1');
+    assert.equal(srv.sendC1(B, Uint8Array.from(exchange)), 1);
+    const result = srv.framesFor(B, from).filter((d) => d && d.head === 0x9D);
+    assert.equal(result.length, 1, 'C1 9D answer');
+    assert.equal(Buffer.from(result[0].payload)[3], 0, 'the lucky number wins');
+
+    // The prize: one Box of Kundun (14,11 = item 459) of each level, +1 (8) to +5 (12).
+    await waitFor(B, from, /'Golden Archer Bingo' finished/, 4);
+    const levels = new Set();
+    for (const d of srv.framesFor(B, from).filter((f) => f && f.head === 0x20)) {
+        const p = Buffer.from(d.payload);
+        for (let i = 0, o = 5; i < p[4]; i++, o += 12) {
+            const item = p.subarray(o + 4, o + 12);
+            if (item[0] === (459 & 0xFF) && (item[3] & 0x80) !== 0) levels.add((item[1] >> 3) & 0x0F);
+        }
+    }
+    assert.deepEqual([...levels].sort((a, b) => a - b), [8, 9, 10, 11, 12], 'the five Kundun boxes drop');
+
+    const end = await waitFor(B, from, /'Golden Archer Bingo' finished/, 4);
+    assert.match(end, /'Golden Archer Bingo' finished/, 'the draw ends once its winner is paid');
+    // Once the clean-up is done (one more second), a GM can start the next draw.
+    let again = '';
+    for (let i = 0; i < 4 && !/The Bingo draws in 2 minute\(s\)/.test(again); i++) {
+        if (i > 0) await waitFor(A, srv.frames.length, /(?!)/, 1);
+        again = srv.textFor(A, command(A, 'GmAlice', '/bingostart 2'));
+    }
+    assert.match(again, /The Bingo draws in 2 minute\(s\)/, 'it can start again');
+
+    srv.disconnect(A);
+    srv.disconnect(B);
+});
+
 // C1 FB: the page's Command window (web/app.js section 4c) asks for a trade,
 // a party, a guild or a guild war with the player right-clicked.
 function commandWindow(action, index, name) {

@@ -641,3 +641,32 @@ void CGoldenArcherBingo::StartGoldenArcherBingo()
 
 	this->Init();
 }
+
+// GM /bingostart: draws the Bingo in `minutes` (0 = now) without touching the
+// schedule; once it ends, SetState_EMPTY syncs back to GoldenArcherBingo.dat.
+// Returns -1 when the event is off, 0 when a draw is already running, 1 when set.
+int CGoldenArcherBingo::StartNow(int minutes)
+{
+	if (gServerInfo.m_GoldenArcherBingoEvent == 0)
+	{
+		return -1;
+	}
+
+	if (this->m_State != BINGO_STATE_BLANK && this->m_State != BINGO_STATE_EMPTY)
+	{
+		return 0;
+	}
+
+	// BLANK only means no scheduled time is left: run this one draw anyway.
+	this->m_State = BINGO_STATE_EMPTY;
+
+	this->m_MinutesLeft = -1;
+
+	this->m_RemainTime = minutes * 60;
+
+	this->m_TargetTime = (int)(time(0) + this->m_RemainTime);
+
+	LogAdd(LOG_EVENT, "[Bingo] Started by a GM, draw in %d min", minutes);
+
+	return 1;
+}
