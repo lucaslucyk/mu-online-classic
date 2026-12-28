@@ -1137,7 +1137,10 @@ test('/bingostart draws the Golden Archer Bingo now and the winner gets the Kund
         }
     }
     assert.deepEqual([...levels].sort((a, b) => a - b), [8, 9, 10, 11, 12],
-        `the five Kundun boxes drop; C2 20 frames: ${items.map((d) => Buffer.from(d.payload).toString('hex')).join(' ') || 'none'}`);
+        `the five Kundun boxes drop; C2 20 frames: ${items.map((d) => Buffer.from(d.payload).toString('hex')).join(' ') || 'none'}`
+        + `; heads to B: ${[...new Set(srv.framesFor(B, from).filter(Boolean).map((d) => d.head.toString(16) + (d.sub !== undefined ? ':' + d.sub : '')))].join(',')}`
+        + `; log: ${srv.output.filter((l) => /bingo|bag|item|archer|drop/i.test(l)).slice(-15).join(' | ')}`
+        + `; files: ${fs.readdirSync(logDir, { recursive: true }).join(',')}`);
 
     const end = await waitFor(B, from, /'Golden Archer Bingo' finished/, 4);
     assert.match(end, /'Golden Archer Bingo' finished/, 'the draw ends once its winner is paid');
