@@ -1106,6 +1106,9 @@ test('/bingostart draws the Golden Archer Bingo now and the winner gets the Kund
         }
     }
     assert.ok(npc > 0, 'the Bingo Archer is in the viewport');
+    // The Lorencia start is a random spot in 133..151 x 118..135; talking needs 5 tiles or less.
+    command(A, 'GmAlice', '/gmove BobDK 0 131 130');
+    for (let i = 0; i < 10; i++) srv.tick(100);
     from = srv.frames.length;
     assert.equal(srv.sendC1(B, Uint8Array.of(0xC1, 5, 0x30, npc >> 8, npc & 0xFF)), 1);
     const open = srv.framesFor(B, from).filter((d) => d && d.head === 0x94);
