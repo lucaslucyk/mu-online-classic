@@ -370,7 +370,7 @@ These are in the shared GameServer code and data, so the solo build has them too
   Renas drop from every monster, 1 kill in 200, and Stones (Rena +1) from
   monsters of level 10 or more, also 1 kill in 200
   (`src/server/Data/Item/ItemDrop.txt`); upstream never dropped either. The
-  Bingo winner gets a Box of Kundun +5
+  Bingo winner gets a pack of Boxes of Kundun, one each from +1 to +5
   (`src/server/Data/EventItemBag/036 - Golden Archer Bingo.txt`).
 - A chat command the server does not have answers "Unknown command" instead of
   doing nothing.
