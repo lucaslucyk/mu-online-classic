@@ -375,7 +375,7 @@ These are in the shared GameServer code and data, so the solo build has them too
   winner gets a pack of Boxes of Kundun, one each from +1 to +5
   (`src/server/Data/EventItemBag/036 - Golden Archer Bingo.txt`).
 - The daily events do not overlap (upstream ran Death King and the Golden
-  invasion together at 14:50 and 14:58): Death King at 18:00, Golden at 19:00,
+  invasion together at 14:50 and 14:58): Death King at 17:00, Golden at 19:00,
   Happy Hour at 20:00, Red Dragon at 21:30 and the Bingo at 22:22
   (`src/server/Data/Event/InvasionManager.dat`, `BonusManager.dat`,
   `GoldenArcherBingo.dat`). Blood Castle and Tamachan still start every even
