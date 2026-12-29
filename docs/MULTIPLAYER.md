@@ -380,6 +380,12 @@ These are in the shared GameServer code and data, so the solo build has them too
   (`src/server/Data/Event/InvasionManager.dat`, `BonusManager.dat`,
   `GoldenArcherBingo.dat`). Blood Castle and Tamachan still start every even
   hour, and Devil Square every 4 hours at half past (00:30 to 20:30).
+- Every ground item goes to the client in its own viewport packet (C2 20).
+  The web client reads the first entry of that packet right but steps 9 bytes
+  instead of 12 to the next one (`NetRecv_20` in
+  `src/client/src/Net/Recv/Recv_Viewport.cpp`), so when several items showed up
+  at once (a Golden monster dying among others, a Box of Kundun opened near
+  other drops, the Bingo prize) only the first one appeared on the ground.
 - A chat command the server does not have answers "Unknown command" instead of
   doing nothing.
 - Command window (`D` in the game, `web/app.js` section 4c): Trade, Party,

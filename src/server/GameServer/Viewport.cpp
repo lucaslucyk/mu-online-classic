@@ -997,20 +997,21 @@ void CViewport::GCViewportItemSend(int aIndex)
 			gItemManager.ItemByteConvert(info.ItemInfo, (*lpMapItem));
 		}
 
-		memcpy(&send[size], &info, sizeof(info));
+		// One item per packet: the web client reads the first entry right but
+		// steps 9 bytes instead of 12 to the next one (Recv_Viewport.cpp,
+		// NetRecv_20), so every item after the first came out garbled and
+		// never showed on the ground.
+		pMsg.count = 1;
 
-		size += sizeof(info);
+		size = sizeof(pMsg) + sizeof(info);
 
-		pMsg.count++;
-	}
-
-	if (pMsg.count > 0)
-	{
 		pMsg.header.size[0] = SET_NUMBERHB(size);
 
 		pMsg.header.size[1] = SET_NUMBERLB(size);
 
 		memcpy(send, &pMsg, sizeof(pMsg));
+
+		memcpy(&send[sizeof(pMsg)], &info, sizeof(info));
 
 		DataSend(aIndex, send, size);
 	}
