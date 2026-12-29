@@ -70,7 +70,7 @@ StoneExchangeVIPTime3=1
 
 ; Required Stones to exchange for Lucky Number
 ; Use 0 to disable the button
-StoneExchangeRequiredLuckyNumber=50
+StoneExchangeRequiredLuckyNumber=10
 
 ;==================================================
 ; Golden Archer Bingo Settings

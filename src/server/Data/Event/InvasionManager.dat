@@ -1,9 +1,9 @@
 // DOW: 1=Sunday / 2=Monday / 3=Tuesday / 4=Wednesday / 5=Thursday / 6=Friday / 7=Saturday
 0
 //Index	Year	Month	Day	DoW	Hour	Minute	Second
-0	*	*	*	*	14	50	0
-1	*	*	*	*	19	35	0
-2	*	*	*	*	14	58	0
+0	*	*	*	*	18	0	0
+1	*	*	*	*	21	30	0
+2	*	*	*	*	19	0	0
 3	*	*	*	*	0	0	0
 3	*	*	*	*	2	0	0
 3	*	*	*	*	4	0	0

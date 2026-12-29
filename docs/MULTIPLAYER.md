@@ -369,9 +369,17 @@ These are in the shared GameServer code and data, so the solo build has them too
   Event.dat`): there are no account levels, it took the Stones for nothing.
   Renas drop from every monster, 1 kill in 200, and Stones (Rena +1) from
   monsters of level 10 or more, also 1 kill in 200
-  (`src/server/Data/Item/ItemDrop.txt`); upstream never dropped either. The
-  Bingo winner gets a pack of Boxes of Kundun, one each from +1 to +5
+  (`src/server/Data/Item/ItemDrop.txt`); upstream never dropped either. A
+  lucky number costs 10 Stones (upstream 50, `StoneExchangeRequiredLuckyNumber`
+  in `GameServerInfo - Event.dat`). The Bingo draws every day at 22:22 and the
+  winner gets a pack of Boxes of Kundun, one each from +1 to +5
   (`src/server/Data/EventItemBag/036 - Golden Archer Bingo.txt`).
+- The daily events do not overlap (upstream ran Death King and the Golden
+  invasion together at 14:50 and 14:58): Death King at 18:00, Golden at 19:00,
+  Happy Hour at 20:00, Red Dragon at 21:30 and the Bingo at 22:22
+  (`src/server/Data/Event/InvasionManager.dat`, `BonusManager.dat`,
+  `GoldenArcherBingo.dat`). Blood Castle and Tamachan still start every even
+  hour, and Devil Square every 4 hours at half past (00:30 to 20:30).
 - A chat command the server does not have answers "Unknown command" instead of
   doing nothing.
 - Command window (`D` in the game, `web/app.js` section 4c): Trade, Party,

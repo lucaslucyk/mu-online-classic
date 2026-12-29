@@ -1032,17 +1032,17 @@ test('/bingostart draws the Golden Archer Bingo now and the winner gets the Kund
     // alice/GmAlice is a GameMaster (1); bob is not listed.
     fs.writeFileSync(path.join(saveDir, 'GameMaster.txt'),
         '//Account\tName\tLevel\n"alice"\t"GmAlice"\t1\nend\n');
-    // The daily 22:31 draw must not run on its own (schedule it in 2000 only),
+    // The daily 22:22 draw must not run on its own (schedule it in 2000 only),
     // and the Archer comes next to the Lorencia start instead of Tarkan.
     // A new DK starts at 125,125 (SoloDataServer), so bob can talk to it (5 tiles
     // or less) without a teleport, which holds his viewport until a client confirms it.
     const dat = path.join(dataDir, 'Event', 'GoldenArcherBingo.dat');
     let text = fs.readFileSync(dat, 'latin1');
-    const daily = /^\*\s+\*\s+\*\s+\*\s+22\s+31\s+0\s*$/m;
+    const daily = /^\*\s+\*\s+\*\s+\*\s+22\s+22\s+0\s*$/m;
     const place = /^8\s+242\s+52\s+1\s*$/m;
     assert.match(text, daily);
     assert.match(text, place);
-    text = text.replace(daily, '2000\t1\t1\t*\t22\t31\t0').replace(place, '0\t127\t126\t1');
+    text = text.replace(daily, '2000\t1\t1\t*\t22\t22\t0').replace(place, '0\t127\t126\t1');
     fs.writeFileSync(dat, text, 'latin1');
     // bob registered one lucky number (archer_<account>.dat: counts, current
     // number, registered count, then 13 bytes per registered number).
