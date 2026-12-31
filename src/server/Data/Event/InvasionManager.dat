@@ -42,12 +42,14 @@ end
 
 // InvasionTime = Duration of the Invasion active (in Minutes)
 // WarningTime = Time to start the Invasion (in Minutes)
+// KeepMonsters = 1: the monsters stay after the invasion ends, until killed or
+//   the next one of the same invasion starts (a killed one does not come back)
 1
-//Index	RespawnMessage	DespawnMessage	BossIndex	BossMessage	InvasionTime	WarningTime	WarningMsg	InvasionEffect	InvasionName
-0	19		21		55		20		10		5		18		0		"Death King"
-1	19		21		42		20		10		5		18		1		"Red Dragon"
-2	19		21		*		20		10		5		18		3		"Golden"
-3	-1		21		-1		-1		5		0		-1		0		"Tamachan"
+//Index	RespawnMessage	DespawnMessage	BossIndex	BossMessage	InvasionTime	WarningTime	WarningMsg	InvasionEffect	InvasionName	KeepMonsters
+0	19		21		55		20		10		5		18		0		"Death King"		0
+1	19		21		42		20		10		5		18		1		"Red Dragon"		0
+2	19		21		*		20		10		5		18		3		"Golden"		1
+3	-1		21		-1		-1		5		0		-1		0		"Tamachan"		0
 end
 
 2

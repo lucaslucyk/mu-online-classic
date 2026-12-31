@@ -60,6 +60,7 @@ struct INVASION_INFO
 	int WarningMsg;
 	int InvasionEffect;
 	char InvasionName[32];
+	int KeepMonsters; // 1: the monsters outlive the invasion until killed or the next one starts
 	std::vector<INVASION_START_TIME> StartTime;
 	std::vector<INVASION_RESPWAN_INFO> RespawnInfo[MAX_INVASION_RESPAWN_GROUP];
 	std::vector<INVASION_MONSTER_INFO> MonsterInfo;
@@ -113,11 +114,15 @@ public:
 
 	void ClearMonster(INVASION_INFO* lpInfo);
 
+	bool IsInvasionMonster(INVASION_INFO* lpInfo, int aIndex);
+
 	int GetMonsterCount(INVASION_INFO* lpInfo);
 
 	void SetMonster(INVASION_INFO* lpInfo, INVASION_RESPWAN_INFO* lpRespawnInfo, INVASION_MONSTER_INFO* lpMonsterInfo);
 
 	void MonsterDieProc(LPOBJ lpObj, LPOBJ lpTarget);
+
+	bool TakeNoRegenMonster(int aIndex);
 
 	void StartInvasion(int InvasionIndex);
 

@@ -59,6 +59,7 @@ CInvasionManager::CInvasionManager()
 		lpInfo->TickCount = GetTickCount();
 
 		lpInfo->TamachanActive = 0;
+		lpInfo->KeepMonsters = 0;
 		lpInfo->TamachanRainWave = -1;
 		lpInfo->TamachanRainDropCount = 0;
 
@@ -244,6 +245,8 @@ void CInvasionManager::Load(const char* path)
 					this->m_InvasionInfo[index].InvasionEffect = lpReadScript->GetAsNumber();
 
 					strcpy_s(this->m_InvasionInfo[index].InvasionName, lpReadScript->GetAsString());
+
+					this->m_InvasionInfo[index].KeepMonsters = lpReadScript->GetAsNumber();
 
 #ifdef _WIN32
 					CreateSubMenuItem(ID_STARTINVASION, index, this->m_InvasionInfo[index].InvasionName);
@@ -437,13 +440,21 @@ void CInvasionManager::SetState_EMPTY(INVASION_INFO* lpInfo)
 		GCEventStateSendToAll(TAMACHAN_MAP, 0, TAMACHAN_EVENT_INDEX);
 	}
 
-	this->ClearMonster(lpInfo);
+	// A KeepMonsters invasion leaves its monsters alive: they go when killed
+	// (TakeNoRegenMonster) or when the next one starts (SetState_START).
+	if (lpInfo->KeepMonsters == 0)
+	{
+		this->ClearMonster(lpInfo);
+	}
 
 	this->CheckSync(lpInfo);
 }
 
 void CInvasionManager::SetState_START(INVASION_INFO* lpInfo)
 {
+	// What is left of the previous one (KeepMonsters) goes before the new spawn.
+	this->ClearMonster(lpInfo);
+
 	for (int n = 0; n < MAX_INVASION_RESPAWN_GROUP; n++)
 	{
 		if (lpInfo->RespawnInfo[n].empty() == 0)
@@ -831,11 +842,53 @@ void CInvasionManager::ClearMonster(INVASION_INFO* lpInfo)
 	{
 		if (OBJECT_RANGE(lpInfo->MonsterIndex[n]) != 0)
 		{
-			gObjDel(lpInfo->MonsterIndex[n]);
+			// An index can be reused once its monster is gone (a monster
+			// reload deletes them all): delete only one of this invasion.
+			if (this->IsInvasionMonster(lpInfo, lpInfo->MonsterIndex[n]) != 0)
+			{
+				gObjDel(lpInfo->MonsterIndex[n]);
+			}
 
 			lpInfo->MonsterIndex[n] = -1;
 		}
 	}
+}
+
+// The object is a monster of one of the classes this invasion spawns.
+bool CInvasionManager::IsInvasionMonster(INVASION_INFO* lpInfo, int aIndex)
+{
+	if (OBJECT_RANGE(aIndex) == 0 || gObj[aIndex].Connected == OBJECT_OFFLINE || gObj[aIndex].Type != OBJECT_MONSTER)
+	{
+		return 0;
+	}
+
+	for (std::vector<INVASION_MONSTER_INFO>::iterator it = lpInfo->MonsterInfo.begin(); it != lpInfo->MonsterInfo.end(); it++)
+	{
+		if (it->MonsterClass == gObj[aIndex].Class)
+		{
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+// A dead monster of a KeepMonsters invasion is deleted instead of coming back
+// (CObjectManager::ObjectSetStateProc): it can outlive the invasion, and its
+// regen time is the invasion length, so it would keep coming back.
+bool CInvasionManager::TakeNoRegenMonster(int aIndex)
+{
+	for (int n = 0; n < MAX_INVASION; n++)
+	{
+		INVASION_INFO* lpInfo = &this->m_InvasionInfo[n];
+
+		if (lpInfo->KeepMonsters != 0 && this->DelMonster(lpInfo, aIndex) != 0)
+		{
+			return 1;
+		}
+	}
+
+	return 0;
 }
 
 int CInvasionManager::GetMonsterCount(INVASION_INFO* lpInfo)

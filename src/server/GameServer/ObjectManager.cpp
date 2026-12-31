@@ -234,6 +234,13 @@ void CObjectManager::ObjectSetStateProc()
 				continue;
 			}
 
+			if (gInvasionManager.TakeNoRegenMonster(lpObj->Index) != 0)
+			{
+				gObjDel(lpObj->Index);
+
+				continue;
+			}
+
 			lpObj->Live = 1;
 
 			lpObj->ViewState = 0;

@@ -409,6 +409,11 @@ These are in the shared GameServer code and data, so the solo build has them too
   and Wheel (Tarkan) drop like any monster, no Box
   (`src/server/Data/Event/InvasionManager.dat`, `Monster/MonsterSetBase.txt`,
   `EventItemBagManager.txt`; checked by `gateway/test/golden-data.test.cjs`).
+  The golden monsters stay after the 10 minutes of the invasion, until
+  somebody kills them or the next Golden invasion starts and takes the
+  leftovers before its own spawn; a killed one does not come back
+  (`KeepMonsters` column of `Event/InvasionManager.dat`, 1 for Golden only;
+  `gateway/test/golden-keep.test.cjs`).
 - Every ground item goes to the client in its own viewport packet (C2 20).
   The web client reads the first entry of that packet right but steps 9 bytes
   instead of 12 to the next one (`NetRecv_20` in
