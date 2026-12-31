@@ -335,7 +335,7 @@ void CGoldenArcher::CGGoldenArcherExchangeRecv(PMSG_GOLDEN_ARCHER_EXCHANGE_RECV*
 
 void CGoldenArcher::GoldenArcherExchangeRena(int aIndex, int Type, int Count)
 {
-	if (Count < GOLDEN_ARCHER_EXCHANGE_RENA1 && Count >= GOLDEN_ARCHER_MAX_EXCHANGE_RENAS)
+	if (Count < GOLDEN_ARCHER_EXCHANGE_RENA1 || Count >= GOLDEN_ARCHER_MAX_EXCHANGE_RENAS)
 	{
 		return;
 	}
@@ -349,7 +349,7 @@ void CGoldenArcher::GoldenArcherExchangeRena(int aIndex, int Type, int Count)
 
 	if (lpObj->ArcherCoinCount[Type] < this->m_RenaExchangeRequiredCount[Count])
 	{
-		gNotice.GCNoticeSend(lpObj->Index, 1, gMessage.GetTextMessage(28, lpObj->Lang), this->m_StoneExchangeRequiredCount[Count]);
+		gNotice.GCNoticeSend(lpObj->Index, 1, gMessage.GetTextMessage(28, lpObj->Lang), this->m_RenaExchangeRequiredCount[Count]);
 
 		return;
 	}
@@ -369,7 +369,7 @@ void CGoldenArcher::GoldenArcherExchangeRena(int aIndex, int Type, int Count)
 
 void CGoldenArcher::GoldenArcherExchangeStone(int aIndex, int Type, int Count)
 {
-	if (Count < GOLDEN_ARCHER_EXCHANGE_STONE1 && Count >= GOLDEN_ARCHER_MAX_EXCHANGE_STONES)
+	if (Count < GOLDEN_ARCHER_EXCHANGE_STONE1 || Count >= GOLDEN_ARCHER_MAX_EXCHANGE_STONES)
 	{
 		return;
 	}

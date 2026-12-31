@@ -50,9 +50,9 @@ FlyingDragonsKillBossDisappear=0
 ; Required Renas to exchange for ItemBag
 ; Use 0 to disable the button
 RenaExchangeRequired1=10
-RenaExchangeRequired2=50
-RenaExchangeRequired3=100
-RenaExchangeRequired4=500
+RenaExchangeRequired2=20
+RenaExchangeRequired3=30
+RenaExchangeRequired4=40
 
 ; Required Stones to exchange for VIP
 ; Use 0 to disable the button

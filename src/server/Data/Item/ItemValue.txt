@@ -47,7 +47,7 @@
 14,019		4		180000		*		// Devil's Invitation 4
 14,020		*		900		*		// Remedy of Love
 14,021		0		9000		*		// Rena
-14,022		*		36000000	*		// Jewel of Creation
+14,022		*		50000000	30000000	// Jewel of Creation
 14,023		*		9000		*		// Scroll of the Emperor
 14,024		*		9000		*		// Broken Sword
 14,025		*		9000		*		// Tear of Elf

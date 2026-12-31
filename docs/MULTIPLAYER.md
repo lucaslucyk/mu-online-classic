@@ -384,6 +384,22 @@ These are in the shared GameServer code and data, so the solo build has them too
   Bingo at 22:45 (warning from 22:40, the Archer stays until 22:50)
   (`src/server/Data/Event/InvasionManager.dat`, `BonusManager.dat`,
   `GoldenArcherBingo.dat`).
+- Event rewards (`gateway/test/event-rewards-data.test.cjs` checks them):
+  - Blood Castle and Devil Square zen is the classic table x200 for the
+    winners (Blood Castle winner and party, Devil Square 1st) and x50 for
+    everybody else: from 4M (BC1) to 50M (BC6) for the winners, 0.5M to 6M
+    for the rest; 6M to 12M for the Devil Square 1st, 0.75M to 2.75M for the
+    2nd to 10th (`src/server/Data/Event/BloodCastle.dat`, `DevilSquare.dat`).
+  - The Devil Square 1st gets random jewels (Chaos, Bless, Soul, Life or
+    Creation) like the Blood Castle winners: 1, 2, 4 and 6 in Devil Square 1
+    to 4 (upstream's bags had an advanced row with nothing to drop, so the
+    winner got no item; `src/server/Data/EventItemBag/013` to `016`).
+  - The Golden Archer in Lorencia gives a Jewel of Chaos for 10 Renas, a
+    Bless for 20, two Souls for 30 and two Lifes for 40
+    (`RenaExchangeRequired1` to `4` in `GameServerInfo - Event.dat`, bags
+    `032` to `035`). The client window has four buttons, one per exchange.
+  - A Jewel of Creation costs 50M at the shop and sells for 30M
+    (`src/server/Data/Item/ItemValue.txt`; the client reads the same table).
 - Golden invasion: every golden monster spawns in all of its maps each time
   (upstream gave each group a random map out of a list, and the Budge Dragon
   had spawn areas in one of its three maps only, so it often did not come).
