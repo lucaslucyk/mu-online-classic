@@ -44,12 +44,20 @@ test('Golden monsters stay after the invasion until killed or the next one (node
     assert.match(text, row, 'Golden: 10 minutes, KeepMonsters 1');
     text = text.replace(row, (m, a, b) => `${a}1${b}`);
     fs.writeFileSync(inv, text, 'latin1');
-    // The Lorencia Golden Goblins spawn around 180,100 instead of the whole map.
+    // The Lorencia Golden Goblins spawn around the player at 180,100 instead of
+    // the whole map...
     const msb = path.join(dataDir, 'Monster', 'MonsterSetBase.txt');
     const goblins = /^78\t0\t30\t10\t10\t240\t240\t-1\t15\t0/m;
     text = fs.readFileSync(msb, 'latin1');
     assert.match(text, goblins);
-    fs.writeFileSync(msb, text.replace(goblins, '78\t0\t30\t177\t97\t183\t103\t-1\t5\t0'), 'latin1');
+    fs.writeFileSync(msb, text.replace(goblins, '78\t0\t30\t179\t99\t181\t101\t-1\t5\t0'), 'latin1');
+    // ...and do not wander (MvRange 0): one walking out of view would look
+    // like one the server deleted.
+    const monsters = path.join(dataDir, 'Monster', 'Monster.txt');
+    const goblin = /^(78\t1\t"Golden Goblin"(?:\t+\d+){9}\t+)3(\t)/m;
+    text = fs.readFileSync(monsters, 'latin1');
+    assert.match(text, goblin, 'Golden Goblin: MvRange 3');
+    fs.writeFileSync(monsters, text.replace(goblin, (m, a, b) => `${a}0${b}`), 'latin1');
 
     const srv = await startServer({ dataDir, saveDir, logDir, difficulty: 1 });
     assert.equal(srv.initResult, 1);
