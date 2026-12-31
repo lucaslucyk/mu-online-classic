@@ -954,13 +954,14 @@ test('/hhstart starts and ends the Happy Hour for everybody (node build)', async
     // alice/GmAlice is a GameMaster (1); bob is not listed.
     fs.writeFileSync(path.join(saveDir, 'GameMaster.txt'),
         '//Account\tName\tLevel\n"alice"\t"GmAlice"\t1\nend\n');
-    // The daily 20:45 Happy Hour must not be running already: schedule it in 2000 only.
+    // The daily Happy Hours (12:45 and 20:45) must not be running already:
+    // schedule them in 2000 only.
     const bonus = path.join(dataDir, 'Event', 'BonusManager.dat');
     const text = fs.readFileSync(bonus, 'latin1');
-    const daily = /^0\s+\*\s+\*\s+\*\s+\*\s+20\s+45\s+0\s*$/m;
-    assert.match(text, daily);
+    const daily = /^0\s+\*\s+\*\s+\*\s+\*\s+(12|20)\s+45\s+0\s*$/gm;
+    assert.equal(text.match(daily)?.length, 2, 'the 12:45 and 20:45 Happy Hours');
     assert.match(text, /"Happy Hour"/);
-    fs.writeFileSync(bonus, text.replace(daily, '0\t2000\t1\t1\t*\t20\t45\t0'), 'latin1');
+    fs.writeFileSync(bonus, text.replace(daily, '0\t2000\t1\t1\t*\t$1\t45\t0'), 'latin1');
 
     const srv = await startServer({ dataDir, saveDir, logDir, difficulty: 1 });
     assert.equal(srv.initResult, 1);

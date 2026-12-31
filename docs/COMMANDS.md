@@ -583,7 +583,7 @@ Drops an item onto the floor directly under the GM's coordinates:
 ```text
 /hhstart <minutes>
 ```
-- Starts the "Happy Hour" bonus of `Event/BonusManager.dat` right away for `<minutes>` (1 to 1440), outside its schedule (every day at 20:45 server time, 60 minutes). By default it adds **+150% experience** on top of the realm's rate.
+- Starts the "Happy Hour" bonus of `Event/BonusManager.dat` right away for `<minutes>` (1 to 1440), outside its schedule (every day at 12:45 and 20:45 server time, 60 minutes). By default it adds **+150% experience** on top of the realm's rate.
 - Everyone sees `'Happy Hour' started` and `Happy Hour: <minutes> minute(s)`; at the end, `'Happy Hour' finished`, and the daily schedule goes on as before.
 - On a running Happy Hour, `/hhstart <minutes>` sets the time left to `<minutes>`; `/hhstart 0` ends it now.
 - Examples:
