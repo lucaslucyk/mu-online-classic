@@ -583,7 +583,7 @@ Drops an item onto the floor directly under the GM's coordinates:
 ```text
 /hhstart <minutes>
 ```
-- Starts the "Happy Hour" bonus of `Event/BonusManager.dat` right away for `<minutes>` (1 to 1440), outside its schedule (every day at 20:00 server time, 60 minutes). By default it adds **+150% experience** on top of the realm's rate.
+- Starts the "Happy Hour" bonus of `Event/BonusManager.dat` right away for `<minutes>` (1 to 1440), outside its schedule (every day at 20:45 server time, 60 minutes). By default it adds **+150% experience** on top of the realm's rate.
 - Everyone sees `'Happy Hour' started` and `Happy Hour: <minutes> minute(s)`; at the end, `'Happy Hour' finished`, and the daily schedule goes on as before.
 - On a running Happy Hour, `/hhstart <minutes>` sets the time left to `<minutes>`; `/hhstart 0` ends it now.
 - Examples:
@@ -594,7 +594,7 @@ Drops an item onto the floor directly under the GM's coordinates:
 ```text
 /bingostart [minutes]
 ```
-- Draws the Golden Archer Bingo of `Event/GoldenArcherBingo.dat` outside its schedule (every day at 22:22 server time). With no value it draws now; with `<minutes>` (1 to 60) everyone gets the usual `'Golden Archer Bingo' will start in N minute(s)` warnings first.
+- Draws the Golden Archer Bingo of `Event/GoldenArcherBingo.dat` outside its schedule (every day at 22:45 server time). With no value it draws now; with `<minutes>` (1 to 60) everyone gets the usual `'Golden Archer Bingo' will start in N minute(s)` warnings first.
 - The draw is the same as the scheduled one: the winners come from the registered lucky numbers, the Archer stands in Tarkan (242,52) for 5 minutes, and a winner who gives it their number gets a Box of Kundun of each level, +1 to +5. With no registered numbers, everyone sees `[Golden Archer Bingo] There were no winners.`
 - While a draw is running it answers `The Bingo is already running`. Afterwards the daily schedule goes on as before.
 - Examples:

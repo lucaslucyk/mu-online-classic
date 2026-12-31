@@ -954,13 +954,13 @@ test('/hhstart starts and ends the Happy Hour for everybody (node build)', async
     // alice/GmAlice is a GameMaster (1); bob is not listed.
     fs.writeFileSync(path.join(saveDir, 'GameMaster.txt'),
         '//Account\tName\tLevel\n"alice"\t"GmAlice"\t1\nend\n');
-    // The daily 20:00 Happy Hour must not be running already: schedule it in 2000 only.
+    // The daily 20:45 Happy Hour must not be running already: schedule it in 2000 only.
     const bonus = path.join(dataDir, 'Event', 'BonusManager.dat');
     const text = fs.readFileSync(bonus, 'latin1');
-    const daily = /^0\s+\*\s+\*\s+\*\s+\*\s+20\s+0\s+0\s*$/m;
+    const daily = /^0\s+\*\s+\*\s+\*\s+\*\s+20\s+45\s+0\s*$/m;
     assert.match(text, daily);
     assert.match(text, /"Happy Hour"/);
-    fs.writeFileSync(bonus, text.replace(daily, '0\t2000\t1\t1\t*\t20\t0\t0'), 'latin1');
+    fs.writeFileSync(bonus, text.replace(daily, '0\t2000\t1\t1\t*\t20\t45\t0'), 'latin1');
 
     const srv = await startServer({ dataDir, saveDir, logDir, difficulty: 1 });
     assert.equal(srv.initResult, 1);
@@ -1032,17 +1032,17 @@ test('/bingostart draws the Golden Archer Bingo now and the winner gets the Kund
     // alice/GmAlice is a GameMaster (1); bob is not listed.
     fs.writeFileSync(path.join(saveDir, 'GameMaster.txt'),
         '//Account\tName\tLevel\n"alice"\t"GmAlice"\t1\nend\n');
-    // The daily 22:22 draw must not run on its own (schedule it in 2000 only),
+    // The daily 22:45 draw must not run on its own (schedule it in 2000 only),
     // and the Archer comes next to the Lorencia start instead of Tarkan.
     // A new DK starts at 125,125 (SoloDataServer), so bob can talk to it (5 tiles
     // or less) without a teleport, which holds his viewport until a client confirms it.
     const dat = path.join(dataDir, 'Event', 'GoldenArcherBingo.dat');
     let text = fs.readFileSync(dat, 'latin1');
-    const daily = /^\*\s+\*\s+\*\s+\*\s+22\s+22\s+0\s*$/m;
+    const daily = /^\*\s+\*\s+\*\s+\*\s+22\s+45\s+0\s*$/m;
     const place = /^8\s+242\s+52\s+1\s*$/m;
     assert.match(text, daily);
     assert.match(text, place);
-    text = text.replace(daily, '2000\t1\t1\t*\t22\t22\t0').replace(place, '0\t127\t126\t1');
+    text = text.replace(daily, '2000\t1\t1\t*\t22\t45\t0').replace(place, '0\t127\t126\t1');
     fs.writeFileSync(dat, text, 'latin1');
     // bob registered one lucky number (archer_<account>.dat: counts, current
     // number, registered count, then 13 bytes per registered number).

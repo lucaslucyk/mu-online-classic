@@ -374,12 +374,16 @@ These are in the shared GameServer code and data, so the solo build has them too
   in `GameServerInfo - Event.dat`). The Bingo draws every day at 22:22 and the
   winner gets a pack of Boxes of Kundun, one each from +1 to +5
   (`src/server/Data/EventItemBag/036 - Golden Archer Bingo.txt`).
-- The daily events do not overlap (upstream ran Death King and the Golden
-  invasion together at 14:50 and 14:58): Death King at 17:00, Golden at 19:00,
-  Happy Hour at 20:00, Red Dragon at 21:30 and the Bingo at 22:22
+- No two events overlap (upstream ran Death King and the Golden invasion
+  together at 14:50 and 14:58). Even hours: Blood Castle at :00 (entry from
+  :55, players out at :09), the Golden invasion at :15 (warning from :10, gone
+  at :25) and, every 4 hours, Devil Square at :30 (00:30 to 20:30, entry from
+  :25, out at :39). Odd hours: Tamachan at :00 for 5 minutes (not at 21:00,
+  inside the Happy Hour), Death King at 11:15 and Red Dragon at 19:15 (warning
+  5 minutes before, 10 minutes long). Happy Hour from 20:45 to 21:45 and the
+  Bingo at 22:45 (warning from 22:40, the Archer stays until 22:50)
   (`src/server/Data/Event/InvasionManager.dat`, `BonusManager.dat`,
-  `GoldenArcherBingo.dat`). Blood Castle and Tamachan still start every even
-  hour, and Devil Square every 4 hours at half past (00:30 to 20:30).
+  `GoldenArcherBingo.dat`).
 - Every ground item goes to the client in its own viewport packet (C2 20).
   The web client reads the first entry of that packet right but steps 9 bytes
   instead of 12 to the next one (`NetRecv_20` in
