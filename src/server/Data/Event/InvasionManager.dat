@@ -29,7 +29,10 @@ end
 
 //0 Death King - Lorencia y Noria
 //1 Red Dragon - Lorencia y Devias
-//2 Dorados - Lorencia, Devias, Noria, Atlans y Tarkan
+//2 Dorados - one group per monster and map, all of them spawn every time:
+//  Budge Dragon and Goblin in Lorencia and Noria, Titan and Soldier in Devias,
+//  Derkon in Lorencia and Devias, Lizard King and Vepar in Atlans,
+//  Tantalos and Wheel in Tarkan
 //3 Tamachan - Lorencia
 
 // Invasion Effect
@@ -52,19 +55,17 @@ end
 1	0	0	0
 1	0	2	0
 2	0	0	0
-2	0	2	0
-2	0	3	0
-2	1	2	0
-2	2	2	0
+2	1	3	0
+2	2	0	0
 2	3	3	0
-2	4	0	0
 2	4	2	0
-2	4	3	0
-2	4	4	0
-2	5	7	0
-2	6	7	0
-2	7	8	0
-2	8	8	0
+2	5	2	0
+2	6	0	0
+2	7	2	0
+2	8	7	0
+2	9	7	0
+2	10	8	0
+2	11	8	0
 end
 
 //RegenTime = In seconds
@@ -74,12 +75,15 @@ end
 0	0	56		0		0
 1	0	42		0		0
 2	0	43		0		0
-2	1	53		0		0
-2	2	54		0		0
+2	1	43		0		0
+2	2	78		0		0
 2	3	78		0		0
-2	4	79		0		0
-2	5	80		0		0
-2	6	81		0		0
-2	7	82		0		0
-2	8	83		0		0
+2	4	53		0		0
+2	5	54		0		0
+2	6	79		0		0
+2	7	79		0		0
+2	8	80		0		0
+2	9	81		0		0
+2	10	82		0		0
+2	11	83		0		0
 end

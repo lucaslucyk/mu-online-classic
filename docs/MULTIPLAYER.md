@@ -384,6 +384,15 @@ These are in the shared GameServer code and data, so the solo build has them too
   Bingo at 22:45 (warning from 22:40, the Archer stays until 22:50)
   (`src/server/Data/Event/InvasionManager.dat`, `BonusManager.dat`,
   `GoldenArcherBingo.dat`).
+- Golden invasion: every golden monster spawns in all of its maps each time
+  (upstream gave each group a random map out of a list, and the Budge Dragon
+  had spawn areas in one of its three maps only, so it often did not come).
+  Budge Dragon and Goblin in Lorencia and Noria drop a Box of Kundun +1, the
+  Titan in Devias +2, the Derkon in Lorencia and Devias +3, the Lizard King in
+  Atlans +4 and the Tantalos in Tarkan +5. The Soldier (Devias), Vepar (Atlans)
+  and Wheel (Tarkan) drop like any monster, no Box
+  (`src/server/Data/Event/InvasionManager.dat`, `Monster/MonsterSetBase.txt`,
+  `EventItemBagManager.txt`; checked by `gateway/test/golden-data.test.cjs`).
 - Every ground item goes to the client in its own viewport packet (C2 20).
   The web client reads the first entry of that packet right but steps 9 bytes
   instead of 12 to the next one (`NetRecv_20` in

@@ -24,13 +24,13 @@
 *		*		*		9		//Blood Castle 6
 *		*		43		*		//Golden Budge Dragon
 *		*		78		*		//Golden Goblin
-*		*		54		*		//Golden Soldier
+*		*		*		*		//Golden Soldier (unused: drops like any monster, no Box of Kundun)
 *		*		53		*		//Golden Titan
-*		*		79		*		//Golden Dragon
+*		*		79		*		//Golden Derkon
 *		*		80		*		//Golden Lizard King
-*		*		81		*		//Golden Vepar
+*		*		*		*		//Golden Vepar (unused: drops like any monster, no Box of Kundun)
 *		*		82		*		//Golden Tantalos
-*		*		83		*		//Golden Iron Wheel
+*		*		*		*		//Golden Iron Wheel (unused: drops like any monster, no Box of Kundun)
 *		*		*		10		//Golden Archer Rena Reward 1
 *		*		*		11		//Golden Archer Rena Reward 2
 *		*		*		12		//Golden Archer Rena Reward 3
