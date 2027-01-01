@@ -27,19 +27,34 @@ end
 
 4
 //ItemType  ItemIndex  ItemLevel  ItemGrade  LevelRate  SkillRate  LuckRate  OptionRate  ExcellentRate  Comment
+0  16  0  0  3  5  7  13  15  //Sword of Destruction
+2  4  0  0  3  5  7  13  15  //Crystal Morning Star
+2  5  0  0  3  5  7  13  15  //Crystal Sword
 2  7  0  0  3  5  7  13  15  //Elemental Mace
-5  9  0  0  3  5  7  13  15  //Dragon Soul Staff
+4  13  0  0  3  5  7  13  15  //Bluewing Crossbow
+4  14  0  0  3  5  7  13  15  //Aquagold Crossbow
+4  16  0  0  3  5  7  13  15  //Saint Crossbow
+5  6  0  0  3  5  7  13  15  //Staff of Resurrection
+5  8  0  0  3  5  7  13  15  //Staff of Destruction
 6  15  0  0  3  5  7  13  15  //Grand Soul Shield
 6  16  0  0  3  5  7  13  15  //Elemental Shield
+7  16  0  0  3  5  7  13  15  //Black Dragon Helm
 7  18  0  0  3  5  7  13  15  //Grand Soul Helm
 7  19  0  0  3  5  7  13  15  //Divine Helm
+8  15  0  0  3  5  7  13  15  //Storm Crow Armor
+8  16  0  0  3  5  7  13  15  //Black Dragon Armor
 8  18  0  0  3  5  7  13  15  //Grand Soul Armor
 8  19  0  0  3  5  7  13  15  //Divine Armor
+9  15  0  0  3  5  7  13  15  //Storm Crow Pants
+9  16  0  0  3  5  7  13  15  //Black Dragon Pants
 9  18  0  0  3  5  7  13  15  //Grand Soul Pants
 9  19  0  0  3  5  7  13  15  //Divine Pants
+10  15  0  0  3  5  7  13  15  //Storm Crow Gloves
+10  16  0  0  3  5  7  13  15  //Black Dragon Gloves
 10  18  0  0  3  5  7  13  15  //Grand Soul Gloves
 10  19  0  0  3  5  7  13  15  //Divine Gloves
+11  15  0  0  3  5  7  13  15  //Storm Crow Boots
+11  16  0  0  3  5  7  13  15  //Black Dragon Boots
 11  18  0  0  3  5  7  13  15  //Grand Soul Boots
 11  19  0  0  3  5  7  13  15  //Divine Boots
 end
-

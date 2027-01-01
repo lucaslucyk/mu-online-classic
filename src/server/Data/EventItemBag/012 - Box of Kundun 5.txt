@@ -28,12 +28,18 @@ end
 4
 //ItemType  ItemIndex  ItemLevel  ItemGrade  LevelRate  SkillRate  LuckRate  OptionRate  ExcellentRate  Comment
 0  17  0  0  3  5  7  13  15  //Dark Breaker
+0  18  0  0  3  5  7  13  15  //Thunder Blade
+0  31  0  0  3  5  7  13  15  //Rune Blade
 3  10  0  0  3  5  7  13  15  //Dragon Spear
 4  17  0  0  3  5  7  13  15  //Celestial Bow
+5  9  0  0  3  5  7  13  15  //Dragon Soul Staff
 7  17  0  0  3  5  7  13  15  //Dark Phoenix Helm
 8  17  0  0  3  5  7  13  15  //Dark Phoenix Armor
+8  20  0  0  3  5  7  13  15  //Thunder Hawk Armor
 9  17  0  0  3  5  7  13  15  //Dark Phoenix Pants
+9  20  0  0  3  5  7  13  15  //Thunder Hawk Pants
 10  17  0  0  3  5  7  13  15  //Dark Phoenix Gloves
+10  20  0  0  3  5  7  13  15  //Thunder Hawk Gloves
 11  17  0  0  3  5  7  13  15  //Dark Phoenix Boots
+11  20  0  0  3  5  7  13  15  //Thunder Hawk Boots
 end
-

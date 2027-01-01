@@ -410,6 +410,16 @@ These are in the shared GameServer code and data, so the solo build has them too
   come per map (one Derkon per map), nine of the others
   (`src/server/Data/Event/InvasionManager.dat`, `Monster/MonsterSetBase.txt`,
   `EventItemBagManager.txt`; checked by `gateway/test/golden-data.test.cjs`).
+  Each Box of Kundun gives one excellent item (+0, 1 to 3 excellent options)
+  and the boxes go by item level with no overlap: +1 the starting sets (Pad,
+  Vine, Leather, Bronze, Silk, Bone) and weapons up to level 22, +2 up to 49
+  (Scale, Wind, Sphinx, Brass, Spirit, Plate), +3 up to 65 (Legendary,
+  Guardian, Dragon), +4 up to 91 (Storm Crow, Black Dragon, Grand Soul,
+  Divine), +5 from 92 (Dark Phoenix, Thunder Hawk, Dark Breaker, Rune Blade,
+  Celestial Bow...). Every droppable weapon, shield and armor piece is in one
+  box; not the Archangel weapons (upstream had the Divine Staff of Archangel
+  in the +1 box) nor what does not drop (`EventItemBag/008` to `012`;
+  `gateway/test/kundun-box-data.test.cjs`).
   The golden monsters stay after the 10 minutes of the invasion, until
   somebody kills them or the next Golden invasion starts and takes the
   leftovers before its own spawn; a killed one does not come back

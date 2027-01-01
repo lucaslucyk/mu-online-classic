@@ -30,35 +30,62 @@ end
 0  0  0  0  3  5  7  13  15  //Kris
 0  1  0  0  3  5  7  13  15  //Short Sword
 0  2  0  0  3  5  7  13  15  //Rapier
+0  3  0  0  3  5  7  13  15  //Katana
 0  4  0  0  3  5  7  13  15  //Sword of Assassin
+0  6  0  0  3  5  7  13  15  //Gladius
 1  0  0  0  3  5  7  13  15  //Small Axe
+1  1  0  0  3  5  7  13  15  //Hand Axe
+1  2  0  0  3  5  7  13  15  //Double Axe
+1  3  0  0  3  5  7  13  15  //Tomahawk
+2  0  0  0  3  5  7  13  15  //Mace
+2  1  0  0  3  5  7  13  15  //Morning Star
+2  2  0  0  3  5  7  13  15  //Flail
+3  2  0  0  3  5  7  13  15  //Dragon Lance
+3  5  0  0  3  5  7  13  15  //Double Poleaxe
+3  6  0  0  3  5  7  13  15  //Halberd
+4  0  0  0  3  5  7  13  15  //Short Bow
+4  1  0  0  3  5  7  13  15  //Bow
+4  2  0  0  3  5  7  13  15  //Elven Bow
+4  8  0  0  3  5  7  13  15  //Crossbow
+4  9  0  0  3  5  7  13  15  //Golden Crossbow
+4  10  0  0  3  5  7  13  15  //Arquebus
 5  0  0  0  3  5  7  13  15  //Skull Staff
 5  1  0  0  3  5  7  13  15  //Angelic Staff
-5  2  0  0  3  5  7  13  15  //Serpent Staff
-5  3  0  0  3  5  7  13  15  //Thunder Staff
-5  4  0  0  3  5  7  13  15  //Gorgon Staff
-5  6  0  0  3  5  7  13  15  //Staff of Resurrection
-5  8  0  0  3  5  7  13  15  //Staff of Destruction
-5  10  0  0  3  5  7  13  15  //Divine Staff of Archangel
+6  0  0  0  3  5  7  13  15  //Small Shield
+6  1  0  0  3  5  7  13  15  //Horn Shield
+6  2  0  0  3  5  7  13  15  //Kite Shield
+6  3  0  0  3  5  7  13  15  //Elven Shield
+6  4  0  0  3  5  7  13  15  //Buckler
+6  6  0  0  3  5  7  13  15  //Skull Shield
+6  10  0  0  3  5  7  13  15  //Large Round Shield
+7  0  0  0  3  5  7  13  15  //Bronze Helm
 7  2  0  0  3  5  7  13  15  //Pad Helm
 7  4  0  0  3  5  7  13  15  //Bone Helm
-7  7  0  0  3  5  7  13  15  //Sphinx Helm
+7  5  0  0  3  5  7  13  15  //Leather Helm
 7  10  0  0  3  5  7  13  15  //Vine Helm
+7  11  0  0  3  5  7  13  15  //Silk Helm
+8  0  0  0  3  5  7  13  15  //Bronze Armor
 8  2  0  0  3  5  7  13  15  //Pad Armor
 8  4  0  0  3  5  7  13  15  //Bone Armor
-8  7  0  0  3  5  7  13  15  //Sphinx Armor
+8  5  0  0  3  5  7  13  15  //Leather Armor
 8  10  0  0  3  5  7  13  15  //Vine Armor
+8  11  0  0  3  5  7  13  15  //Silk Armor
+9  0  0  0  3  5  7  13  15  //Bronze Pants
 9  2  0  0  3  5  7  13  15  //Pad Pants
 9  4  0  0  3  5  7  13  15  //Bone Pants
-9  7  0  0  3  5  7  13  15  //Sphinx Pants
+9  5  0  0  3  5  7  13  15  //Leather Pants
 9  10  0  0  3  5  7  13  15  //Vine Pants
+9  11  0  0  3  5  7  13  15  //Silk Pants
+10  0  0  0  3  5  7  13  15  //Bronze Gloves
 10  2  0  0  3  5  7  13  15  //Pad Gloves
 10  4  0  0  3  5  7  13  15  //Bone Gloves
-10  7  0  0  3  5  7  13  15  //Sphinx Gloves
+10  5  0  0  3  5  7  13  15  //Leather Gloves
 10  10  0  0  3  5  7  13  15  //Vine Gloves
+10  11  0  0  3  5  7  13  15  //Silk Gloves
+11  0  0  0  3  5  7  13  15  //Bronze Boots
 11  2  0  0  3  5  7  13  15  //Pad Boots
 11  4  0  0  3  5  7  13  15  //Bone Boots
-11  7  0  0  3  5  7  13  15  //Sphinx Boots
+11  5  0  0  3  5  7  13  15  //Leather Boots
 11  10  0  0  3  5  7  13  15  //Vine Boots
+11  11  0  0  3  5  7  13  15  //Silk Boots
 end
-
