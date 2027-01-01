@@ -407,7 +407,7 @@ These are in the shared GameServer code and data, so the solo build has them too
   Titan in Devias +2, the Derkon in Lorencia and Devias +3, the Lizard King in
   Atlans +4 and the Tantalos in Tarkan +5. The Soldier (Devias), Vepar (Atlans)
   and Wheel (Tarkan) drop like any monster, no Box. Two of each Box dropper
-  come per map (one Derkon per map), 15 of the others
+  come per map (one Derkon per map), six of the others
   (`src/server/Data/Event/InvasionManager.dat`, `Monster/MonsterSetBase.txt`,
   `EventItemBagManager.txt`; checked by `gateway/test/golden-data.test.cjs`).
   The golden monsters stay after the 10 minutes of the invasion, until

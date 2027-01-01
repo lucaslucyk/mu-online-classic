@@ -20,12 +20,12 @@ const GOLDENS = [
     [43, 'Golden Budge Dragon', [0, 3], 1, 2],
     [78, 'Golden Goblin', [0, 3], 1, 2],
     [53, 'Golden Titan', [2], 2, 2],
-    [54, 'Golden Soldier', [2], 0, 15],
+    [54, 'Golden Soldier', [2], 0, 6],
     [79, 'Golden Derkon', [0, 2], 3, 1],
     [80, 'Golden Lizard King', [7], 4, 2],
-    [81, 'Golden Vepar', [7], 0, 15],
+    [81, 'Golden Vepar', [7], 0, 6],
     [82, 'Golden Tantalos', [8], 5, 2],
-    [83, 'Golden Wheel', [8], 0, 15],
+    [83, 'Golden Wheel', [8], 0, 6],
 ];
 
 function lines(file) {

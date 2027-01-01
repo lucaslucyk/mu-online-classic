@@ -2525,7 +2525,7 @@ end
 43	0	30	10	10	240	240	-1	2	0	// Golden Budge Dragon
 43	3	30	10	10	240	240	-1	2	0	// Golden Budge Dragon
 53	2	30	10	10	240	240	-1	2	0	// Golden Titan
-54	2	30	10	10	240	240	-1	15	0	// Golden Soldier
+54	2	30	10	10	240	240	-1	6	0	// Golden Soldier
 78	0	30	10	10	240	240	-1	2	0	// Golden Goblin
 78	3	30	10	10	240	240	-1	2	0	// Golden Goblin
 79	0	30	10	10	240	240	-1	1	0	// Golden Derkon
@@ -2537,9 +2537,9 @@ end
 79	8	30	10	10	240	240	-1	1	0	// Golden Derkon
 79	10	30	10	10	240	240	-1	1	0	// Golden Derkon
 80	7	30	10	10	240	240	-1	2	0	// Golden Lizard King
-81	7	30	10	10	240	240	-1	15	0	// Golden Vepar
+81	7	30	10	10	240	240	-1	6	0	// Golden Vepar
 82	8	30	10	10	240	240	-1	2	0	// Golden Tantalos
-83	8	30	10	10	240	240	-1	15	0	// Golden Wheel
+83	8	30	10	10	240	240	-1	6	0	// Golden Wheel
 end
 
 //======================================//
