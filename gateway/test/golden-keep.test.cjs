@@ -47,7 +47,7 @@ test('Golden monsters stay after the invasion until killed or the next one (node
     // The Lorencia Golden Goblins spawn around the player at 180,100 instead of
     // the whole map...
     const msb = path.join(dataDir, 'Monster', 'MonsterSetBase.txt');
-    const goblins = /^78\t0\t30\t10\t10\t240\t240\t-1\t15\t0/m;
+    const goblins = /^78\t0\t30\t10\t10\t240\t240\t-1\t2\t0/m;
     text = fs.readFileSync(msb, 'latin1');
     assert.match(text, goblins);
     fs.writeFileSync(msb, text.replace(goblins, '78\t0\t30\t179\t99\t181\t101\t-1\t5\t0'), 'latin1');

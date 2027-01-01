@@ -15,17 +15,17 @@ const DATA = path.join(__dirname, '..', '..', 'src', 'server', 'Data');
 const GOLDEN_INVASION = 2;
 const BOX_OF_KUNDUN = '14 11'; // levels 8 to 12 are +1 to +5
 
-// [class, name, maps, Box of Kundun +N or 0 for none]
+// [class, name, maps, Box of Kundun +N or 0 for none, how many per map]
 const GOLDENS = [
-    [43, 'Golden Budge Dragon', [0, 3], 1],
-    [78, 'Golden Goblin', [0, 3], 1],
-    [53, 'Golden Titan', [2], 2],
-    [54, 'Golden Soldier', [2], 0],
-    [79, 'Golden Derkon', [0, 2], 3],
-    [80, 'Golden Lizard King', [7], 4],
-    [81, 'Golden Vepar', [7], 0],
-    [82, 'Golden Tantalos', [8], 5],
-    [83, 'Golden Wheel', [8], 0],
+    [43, 'Golden Budge Dragon', [0, 3], 1, 2],
+    [78, 'Golden Goblin', [0, 3], 1, 2],
+    [53, 'Golden Titan', [2], 2, 2],
+    [54, 'Golden Soldier', [2], 0, 15],
+    [79, 'Golden Derkon', [0, 2], 3, 1],
+    [80, 'Golden Lizard King', [7], 4, 2],
+    [81, 'Golden Vepar', [7], 0, 15],
+    [82, 'Golden Tantalos', [8], 5, 2],
+    [83, 'Golden Wheel', [8], 0, 15],
 ];
 
 function lines(file) {
@@ -69,9 +69,13 @@ test('every golden monster spawns in each of its maps on every Golden invasion',
     assert.deepEqual(spawns.sort(), expected.sort());
 
     // Type-3 (invasion) rows: Mob Map Radius X Y X2 Y2 Dir Count Value.
-    const msb = new Set(sections('Monster/MonsterSetBase.txt').get(3).map((r) => `${num(r[0])}@${num(r[1])}`));
-    for (const [cls, name, maps] of GOLDENS) {
-        for (const map of maps) assert.ok(msb.has(`${cls}@${map}`), `${name} has a type-3 spawn area in map ${map}`);
+    const count = new Map(); // class@map -> monsters
+    for (const r of sections('Monster/MonsterSetBase.txt').get(3)) {
+        const key = `${num(r[0])}@${num(r[1])}`;
+        count.set(key, (count.get(key) || 0) + num(r[8]));
+    }
+    for (const [cls, name, maps, , per] of GOLDENS) {
+        for (const map of maps) assert.equal(count.get(`${cls}@${map}`), per, `${per} ${name} in map ${map}`);
     }
 });
 
