@@ -17,15 +17,15 @@ const BOX_OF_KUNDUN = '14 11'; // levels 8 to 12 are +1 to +5
 
 // [class, name, maps, Box of Kundun +N or 0 for none, how many per map]
 const GOLDENS = [
-    [43, 'Golden Budge Dragon', [0, 3], 1, 2],
-    [78, 'Golden Goblin', [0, 3], 1, 2],
-    [53, 'Golden Titan', [2], 2, 2],
-    [54, 'Golden Soldier', [2], 0, 6],
+    [43, 'Golden Budge Dragon', [0, 3], 1, 3],
+    [78, 'Golden Goblin', [0, 3], 1, 3],
+    [53, 'Golden Titan', [2], 2, 3],
+    [54, 'Golden Soldier', [2], 0, 9],
     [79, 'Golden Derkon', [0, 2], 3, 1],
-    [80, 'Golden Lizard King', [7], 4, 2],
-    [81, 'Golden Vepar', [7], 0, 6],
-    [82, 'Golden Tantalos', [8], 5, 2],
-    [83, 'Golden Wheel', [8], 0, 6],
+    [80, 'Golden Lizard King', [7], 4, 3],
+    [81, 'Golden Vepar', [7], 0, 9],
+    [82, 'Golden Tantalos', [8], 5, 3],
+    [83, 'Golden Wheel', [8], 0, 9],
 ];
 
 function lines(file) {
