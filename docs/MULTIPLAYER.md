@@ -374,6 +374,11 @@ These are in the shared GameServer code and data, so the solo build has them too
   in `GameServerInfo - Event.dat`). The Bingo draws every day at 22:22 and the
   winner gets a pack of Boxes of Kundun, one each from +1 to +5
   (`src/server/Data/EventItemBag/036 - Golden Archer Bingo.txt`).
+- A whisper to a character that is not connected answers so: the data server
+  replies "offline" to the GameServer's global whisper (upstream dropped it),
+  and the client writes the target's name and its own "not connected" text
+  (`GlobalText[482]`, "There are no users." / "No hay usuarios.") in red in
+  the chat log (`gateway/test/whisper.test.cjs`).
 - Guilds: the data server answers the guild requests (upstream dropped them,
   so nobody could create a guild). A level 100 character creates one at the
   Guild Master (Captain Lorence in Lorencia); members join, leave, use the

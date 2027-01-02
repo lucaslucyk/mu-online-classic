@@ -1728,10 +1728,32 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 			break;
 		}
 
-		case 0x05: // Command Manager (Reset / Grand Reset)
+		case 0x05: // Global whisper and Command Manager (Reset / Grand Reset)
 		{
 			switch (subhead)
 			{
+				case 0x01: // Whisper to a character this GameServer does not have
+				{          // (CGChatWhisperRecv, gObjFind failed).
+					// There is only one GameServer, so the target is offline.
+					// Result 0 makes the GameServer send C1:0C 00, and the
+					// client writes "<target>: <GlobalText[482]>" in red in
+					// the chat log. Upstream dropped the request: no answer.
+					auto* lpSend = reinterpret_cast<SDHP_GLOBAL_WHISPER_SEND*>(lpMsg);
+
+					SDHP_GLOBAL_WHISPER_RECV pRecv;
+					std::memset(&pRecv, 0, sizeof(pRecv));
+					pRecv.header.set(0x05, 0x01, sizeof(pRecv));
+					pRecv.index = lpSend->index;
+					std::memcpy(pRecv.account, lpSend->account, sizeof(pRecv.account));
+					std::memcpy(pRecv.name, lpSend->name, sizeof(pRecv.name));
+					pRecv.result = 0;
+					std::memcpy(pRecv.TargetName, lpSend->TargetName, sizeof(pRecv.TargetName));
+					std::memcpy(pRecv.message, lpSend->message, sizeof(pRecv.message));
+
+					DGGlobalWhisperRecv(&pRecv);
+					break;
+				}
+
 				case 0x04: // Reset Command Request
 				{
 					auto* lpSend = reinterpret_cast<SDHP_COMMAND_RESET_SEND*>(lpMsg);
