@@ -407,7 +407,11 @@ These are in the shared GameServer code and data, so the solo build has them too
   Titan in Devias +2, the Derkon in Lorencia and Devias +3, the Lizard King in
   Atlans +4 and the Tantalos in Tarkan +5. The Soldier (Devias), Vepar (Atlans)
   and Wheel (Tarkan) drop like any monster, no Box. Three of each Box dropper
-  come per map (one Derkon per map), nine of the others
+  come per map (one Derkon per map). The Soldiers, Vepars and Wheels only come
+  as escort: three next to each Titan, Lizard King and Tantalos, in a 7x7 box
+  at one of four spots per group (twelve walkable spots per map, away from the
+  safe zone, picked at random each invasion) and roaming 3 tiles at most, so
+  finding one means finding the Box dropper
   (`src/server/Data/Event/InvasionManager.dat`, `Monster/MonsterSetBase.txt`,
   `EventItemBagManager.txt`; checked by `gateway/test/golden-data.test.cjs`).
   Each Box of Kundun gives one excellent item (+0, 1 to 3 excellent options)

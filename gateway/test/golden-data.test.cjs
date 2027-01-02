@@ -1,9 +1,9 @@
 'use strict';
 // The Golden invasion (index 2 of src/server/Data/Event/InvasionManager.dat):
 // where each golden monster spawns and which Box of Kundun it drops.
-// CInvasionManager::SetState_START takes ONE random map from each group's list
-// and spawns the group's monsters from the MonsterSetBase.txt type-3 rows of
-// that map (no row, no monster), so every group lists a single map.
+// CInvasionManager::SetState_START takes ONE random entry (map and Value) from
+// each group's list and spawns every monster of the group from the
+// MonsterSetBase.txt type-3 rows of that map and Value (no row, no monster).
 // CItemBagManager::DropItemByMonsterClass matches the monster class of an
 // EventItemBagManager.txt line; the line number is the EventItemBag file number.
 const test = require('node:test');
@@ -15,7 +15,7 @@ const DATA = path.join(__dirname, '..', '..', 'src', 'server', 'Data');
 const GOLDEN_INVASION = 2;
 const BOX_OF_KUNDUN = '14 11'; // levels 8 to 12 are +1 to +5
 
-// [class, name, maps, Box of Kundun +N or 0 for none, how many per map]
+// [class, name, maps, Box of Kundun +N or 0 for none, how many per map and invasion]
 const GOLDENS = [
     [43, 'Golden Budge Dragon', [0, 3], 1, 3],
     [78, 'Golden Goblin', [0, 3], 1, 3],
@@ -50,32 +50,68 @@ const num = (t) => (t === '*' ? -1 : Number(t));
 // "14,011" or "14 11" item tokens to "14 11".
 const item = (a, b) => (a.includes(',') ? a.split(',').map(Number).join(' ') : `${Number(a)} ${Number(b)}`);
 
+// Box of Kundun goldens with companions: [box dropper, companion, map].
+const CLUSTERS = [[53, 54, 2], [80, 81, 7], [82, 83, 8]];
+
 test('every golden monster spawns in each of its maps on every Golden invasion', () => {
     const inv = sections('Event/InvasionManager.dat');
-    const mapsOf = new Map(); // group -> maps
-    for (const [index, group, map] of inv.get(2)) {
+    const spots = new Map(); // group -> [{map, value}]
+    for (const [index, group, map, value] of inv.get(2)) {
         if (num(index) !== GOLDEN_INVASION) continue;
-        if (!mapsOf.has(num(group))) mapsOf.set(num(group), []);
-        mapsOf.get(num(group)).push(num(map));
+        if (!spots.has(num(group))) spots.set(num(group), []);
+        spots.get(num(group)).push({ map: num(map), value: num(value) });
     }
-    const spawns = [];
+    const classes = new Map(); // group -> [class]
     for (const [index, group, cls] of inv.get(3)) {
         if (num(index) !== GOLDEN_INVASION) continue;
-        const maps = mapsOf.get(num(group)) || [];
-        assert.equal(maps.length, 1, `group ${group} (class ${cls}) lists one map, or it spawns in a random one only`);
-        spawns.push(`${num(cls)}@${maps[0]}`);
+        if (!classes.has(num(group))) classes.set(num(group), []);
+        classes.get(num(group)).push(num(cls));
     }
-    const expected = GOLDENS.flatMap(([cls, , maps]) => maps.map((m) => `${cls}@${m}`));
-    assert.deepEqual(spawns.sort(), expected.sort());
-
     // Type-3 (invasion) rows: Mob Map Radius X Y X2 Y2 Dir Count Value.
-    const count = new Map(); // class@map -> monsters
-    for (const r of sections('Monster/MonsterSetBase.txt').get(3)) {
-        const key = `${num(r[0])}@${num(r[1])}`;
-        count.set(key, (count.get(key) || 0) + num(r[8]));
+    const msb = sections('Monster/MonsterSetBase.txt').get(3).map((r) => r.map(num));
+    const rows = (cls, map, value) => msb.filter((r) => r[0] === cls && r[1] === map && r[9] === value);
+
+    const perInvasion = new Map(); // "class@map" -> monsters on every invasion
+    const add = (cls, map, n) => perInvasion.set(`${cls}@${map}`, (perInvasion.get(`${cls}@${map}`) || 0) + n);
+    for (const [group, list] of classes) {
+        const where = spots.get(group) || [];
+        assert.ok(where.length > 0, `group ${group} has a spawn map`);
+        const cluster = CLUSTERS.find(([boss]) => list.includes(boss));
+        if (!cluster) {
+            // One monster, one map, anywhere in it.
+            assert.equal(list.length, 1, `group ${group} has one monster`);
+            assert.equal(where.length, 1, `group ${group} (class ${list[0]}) lists one map, or it spawns in a random one only`);
+            const n = rows(list[0], where[0].map, where[0].value).reduce((a, r) => a + r[8], 0);
+            add(list[0], where[0].map, n);
+            continue;
+        }
+        const [boss, companion, map] = cluster;
+        assert.deepEqual(list.sort(), [boss, companion].sort(), `group ${group}: the Box dropper ${boss} and its companion ${companion}`);
+        assert.equal(where.length, 4, `group ${group} has four spots`);
+        for (const { map: m, value } of where) {
+            assert.equal(m, map, `group ${group} spawns in map ${map}`);
+            const [b] = rows(boss, m, value);
+            const [c] = rows(companion, m, value);
+            assert.ok(b && c, `spot ${value} of map ${m} has rows for ${boss} and ${companion}`);
+            assert.equal(b[8], 1, `one ${boss} in spot ${value}`);
+            assert.equal(c[8], 3, `three ${companion} in spot ${value}`);
+            assert.deepEqual(c.slice(2, 7), b.slice(2, 7), `spot ${value} of map ${m}: the companions share the dropper's box`);
+            assert.ok(b[2] <= 3 && b[5] - b[3] <= 6 && b[6] - b[4] <= 6, `spot ${value} of map ${m} is a 7x7 box with a short roam`);
+            // The whole box is walkable ground out of the safe zone.
+            const att = fs.readFileSync(path.join(DATA, 'Terrain', `Terrain${m + 1}.att`)).subarray(3);
+            for (let x = b[3]; x <= b[5]; x++) {
+                for (let y = b[4]; y <= b[6]; y++) assert.equal(att[y * 256 + x] & (1 | 4 | 8), 0, `map ${m} (${x}, ${y}) is walkable`);
+            }
+        }
+        add(boss, map, 1);
+        add(companion, map, 3);
+    }
+    // No companion without its Box dropper.
+    for (const [, companion, map] of CLUSTERS) {
+        assert.equal(msb.filter((r) => r[0] === companion && r[1] === map && r[9] === 0).length, 0, `no ${companion} spread over map ${map}`);
     }
     for (const [cls, name, maps, , per] of GOLDENS) {
-        for (const map of maps) assert.equal(count.get(`${cls}@${map}`), per, `${per} ${name} in map ${map}`);
+        for (const map of maps) assert.equal(perInvasion.get(`${cls}@${map}`), per, `${per} ${name} in map ${map} per invasion`);
     }
 });
 

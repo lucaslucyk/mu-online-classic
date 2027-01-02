@@ -2524,8 +2524,6 @@ end
 //Mob	Map	Radio	CordX	CordY	CordX2	CordY2	Dir	Quant	Value	Name
 43	0	30	10	10	240	240	-1	3	0	// Golden Budge Dragon
 43	3	30	10	10	240	240	-1	3	0	// Golden Budge Dragon
-53	2	30	10	10	240	240	-1	3	0	// Golden Titan
-54	2	30	10	10	240	240	-1	9	0	// Golden Soldier
 78	0	30	10	10	240	240	-1	3	0	// Golden Goblin
 78	3	30	10	10	240	240	-1	3	0	// Golden Goblin
 79	0	30	10	10	240	240	-1	1	0	// Golden Derkon
@@ -2536,10 +2534,81 @@ end
 79	7	30	10	10	240	240	-1	1	0	// Golden Derkon
 79	8	30	10	10	240	240	-1	1	0	// Golden Derkon
 79	10	30	10	10	240	240	-1	1	0	// Golden Derkon
-80	7	30	10	10	240	240	-1	3	0	// Golden Lizard King
-81	7	30	10	10	240	240	-1	9	0	// Golden Vepar
-82	8	30	10	10	240	240	-1	3	0	// Golden Tantalos
-83	8	30	10	10	240	240	-1	9	0	// Golden Wheel
+// Each Box of Kundun golden out of Devias, Atlans and Tarkan comes with three
+// companions in the same 7x7 box (one of four spots per invasion group, by
+// Value; Radio 3 keeps them together while they roam).
+53	2	3	61	213	67	219	-1	1	1	// Golden Titan (Devias spot 1)
+54	2	3	61	213	67	219	-1	3	1	// Golden Soldier (Devias spot 1)
+53	2	3	7	97	13	103	-1	1	2	// Golden Titan (Devias spot 2)
+54	2	3	7	97	13	103	-1	3	2	// Golden Soldier (Devias spot 2)
+53	2	3	31	25	37	31	-1	1	3	// Golden Titan (Devias spot 3)
+54	2	3	31	25	37	31	-1	3	3	// Golden Soldier (Devias spot 3)
+53	2	3	75	67	81	73	-1	1	4	// Golden Titan (Devias spot 4)
+54	2	3	75	67	81	73	-1	3	4	// Golden Soldier (Devias spot 4)
+53	2	3	239	119	245	125	-1	1	5	// Golden Titan (Devias spot 5)
+54	2	3	239	119	245	125	-1	3	5	// Golden Soldier (Devias spot 5)
+53	2	3	193	241	199	247	-1	1	6	// Golden Titan (Devias spot 6)
+54	2	3	193	241	199	247	-1	3	6	// Golden Soldier (Devias spot 6)
+53	2	3	141	199	147	205	-1	1	7	// Golden Titan (Devias spot 7)
+54	2	3	141	199	147	205	-1	3	7	// Golden Soldier (Devias spot 7)
+53	2	3	9	179	15	185	-1	1	8	// Golden Titan (Devias spot 8)
+54	2	3	9	179	15	185	-1	3	8	// Golden Soldier (Devias spot 8)
+53	2	3	105	5	111	11	-1	1	9	// Golden Titan (Devias spot 9)
+54	2	3	105	5	111	11	-1	3	9	// Golden Soldier (Devias spot 9)
+53	2	3	115	131	121	137	-1	1	10	// Golden Titan (Devias spot 10)
+54	2	3	115	131	121	137	-1	3	10	// Golden Soldier (Devias spot 10)
+53	2	3	171	97	177	103	-1	1	11	// Golden Titan (Devias spot 11)
+54	2	3	171	97	177	103	-1	3	11	// Golden Soldier (Devias spot 11)
+53	2	3	195	159	201	165	-1	1	12	// Golden Titan (Devias spot 12)
+54	2	3	195	159	201	165	-1	3	12	// Golden Soldier (Devias spot 12)
+80	7	3	45	169	51	175	-1	1	1	// Golden Lizard King (Atlans spot 1)
+81	7	3	45	169	51	175	-1	3	1	// Golden Vepar (Atlans spot 1)
+80	7	3	67	15	73	21	-1	1	2	// Golden Lizard King (Atlans spot 2)
+81	7	3	67	15	73	21	-1	3	2	// Golden Vepar (Atlans spot 2)
+80	7	3	117	205	123	211	-1	1	3	// Golden Lizard King (Atlans spot 3)
+81	7	3	117	205	123	211	-1	3	3	// Golden Vepar (Atlans spot 3)
+80	7	3	19	227	25	233	-1	1	4	// Golden Lizard King (Atlans spot 4)
+81	7	3	19	227	25	233	-1	3	4	// Golden Vepar (Atlans spot 4)
+80	7	3	237	7	243	13	-1	1	5	// Golden Lizard King (Atlans spot 5)
+81	7	3	237	7	243	13	-1	3	5	// Golden Vepar (Atlans spot 5)
+80	7	3	153	111	159	117	-1	1	6	// Golden Lizard King (Atlans spot 6)
+81	7	3	153	111	159	117	-1	3	6	// Golden Vepar (Atlans spot 6)
+80	7	3	185	49	191	55	-1	1	7	// Golden Lizard King (Atlans spot 7)
+81	7	3	185	49	191	55	-1	3	7	// Golden Vepar (Atlans spot 7)
+80	7	3	75	115	81	121	-1	1	8	// Golden Lizard King (Atlans spot 8)
+81	7	3	75	115	81	121	-1	3	8	// Golden Vepar (Atlans spot 8)
+80	7	3	223	201	229	207	-1	1	9	// Golden Lizard King (Atlans spot 9)
+81	7	3	223	201	229	207	-1	3	9	// Golden Vepar (Atlans spot 9)
+80	7	3	19	81	25	87	-1	1	10	// Golden Lizard King (Atlans spot 10)
+81	7	3	19	81	25	87	-1	3	10	// Golden Vepar (Atlans spot 10)
+80	7	3	231	95	237	101	-1	1	11	// Golden Lizard King (Atlans spot 11)
+81	7	3	231	95	237	101	-1	3	11	// Golden Vepar (Atlans spot 11)
+80	7	3	173	171	179	177	-1	1	12	// Golden Lizard King (Atlans spot 12)
+81	7	3	173	171	179	177	-1	3	12	// Golden Vepar (Atlans spot 12)
+82	8	3	57	77	63	83	-1	1	1	// Golden Tantalos (Tarkan spot 1)
+83	8	3	57	77	63	83	-1	3	1	// Golden Wheel (Tarkan spot 1)
+82	8	3	135	19	141	25	-1	1	2	// Golden Tantalos (Tarkan spot 2)
+83	8	3	135	19	141	25	-1	3	2	// Golden Wheel (Tarkan spot 2)
+82	8	3	19	145	25	151	-1	1	3	// Golden Tantalos (Tarkan spot 3)
+83	8	3	19	145	25	151	-1	3	3	// Golden Wheel (Tarkan spot 3)
+82	8	3	115	87	121	93	-1	1	4	// Golden Tantalos (Tarkan spot 4)
+83	8	3	115	87	121	93	-1	3	4	// Golden Wheel (Tarkan spot 4)
+82	8	3	173	215	179	221	-1	1	5	// Golden Tantalos (Tarkan spot 5)
+83	8	3	173	215	179	221	-1	3	5	// Golden Wheel (Tarkan spot 5)
+82	8	3	77	185	83	191	-1	1	6	// Golden Tantalos (Tarkan spot 6)
+83	8	3	77	185	83	191	-1	3	6	// Golden Wheel (Tarkan spot 6)
+82	8	3	81	121	87	127	-1	1	7	// Golden Tantalos (Tarkan spot 7)
+83	8	3	81	121	87	127	-1	3	7	// Golden Wheel (Tarkan spot 7)
+82	8	3	103	225	109	231	-1	1	8	// Golden Tantalos (Tarkan spot 8)
+83	8	3	103	225	109	231	-1	3	8	// Golden Wheel (Tarkan spot 8)
+82	8	3	7	241	13	247	-1	1	9	// Golden Tantalos (Tarkan spot 9)
+83	8	3	7	241	13	247	-1	3	9	// Golden Wheel (Tarkan spot 9)
+82	8	3	147	123	153	129	-1	1	10	// Golden Tantalos (Tarkan spot 10)
+83	8	3	147	123	153	129	-1	3	10	// Golden Wheel (Tarkan spot 10)
+82	8	3	85	37	91	43	-1	1	11	// Golden Tantalos (Tarkan spot 11)
+83	8	3	85	37	91	43	-1	3	11	// Golden Wheel (Tarkan spot 11)
+82	8	3	113	155	119	161	-1	1	12	// Golden Tantalos (Tarkan spot 12)
+83	8	3	113	155	119	161	-1	3	12	// Golden Wheel (Tarkan spot 12)
 end
 
 //======================================//
