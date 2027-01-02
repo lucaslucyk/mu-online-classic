@@ -253,7 +253,7 @@ test('guilds: create, join, restart, leave, disband, character delete (node buil
 
     assert.equal(srv.M._SoloServer_SaveAll(), 2, "both characters flushed");
 
-    await t.test('after a restart both characters get their guild back', async () => {
+    await t.test('after a restart both characters get their guild back', async (st) => {
         const srv2 = await startServer({ dataDir, saveDir, logDir, difficulty: 1 });
         assert.equal(srv2.initResult, 1);
         const A2 = login(srv2, '10.0.0.1', 'alice');
@@ -268,7 +268,7 @@ test('guilds: create, join, restart, leave, disband, character delete (node buil
         let list = guildList(srv2, A2);
         assert.deepEqual(list.members.map((m) => [m.name, m.number]), [['Master1', 0], ['Member1', 0]]);
 
-        await t.test('leave', () => {
+        await st.test('leave', () => {
             const f = srv2.frames.length;
             assert.equal(srv2.sendC1(B2, guildDeletePacket('Member1')), 1);
             assert.equal(result(srv2, B2, 0x53, f), 1, 'leave result: success');
@@ -277,7 +277,7 @@ test('guilds: create, join, restart, leave, disband, character delete (node buil
             assert.deepEqual(guildList(srv2, A2).members.map((m) => m.name), ['Master1']);
         });
 
-        await t.test('the master disbands; the members in game lose the guild', () => {
+        await st.test('the master disbands; the members in game lose the guild', () => {
             assert.equal(join(srv2, A2, B2).result, 1);
             const f = srv2.frames.length;
             assert.equal(srv2.sendC1(A2, guildDeletePacket('Master1')), 1);
@@ -287,7 +287,7 @@ test('guilds: create, join, restart, leave, disband, character delete (node buil
             assert.equal(guildList(srv2, B2).members.length, 0);
         });
 
-        await t.test('a deleted member leaves the guild, a deleted master disbands it', () => {
+        await st.test('a deleted member leaves the guild, a deleted master disbands it', () => {
             const f = srv2.frames.length;
             assert.equal(srv2.sendC1(A2, guildCreatePacket('Second')), 1);
             assert.equal(result(srv2, A2, 0x56, f), 1);
