@@ -224,7 +224,7 @@ only login; players no longer log in twice (Access, then a game password).
 ## Backups
 
 Everything worth keeping is in `MU_SAVE_DIR`: `account_*.dat`, `char_*.dat`,
-`warehouse_*.dat`, `item_serial.dat`, `GameMaster.txt`, `auth/` and
+`warehouse_*.dat`, `guilds.dat`, `item_serial.dat`, `GameMaster.txt`, `auth/` and
 `identities/`. Each file is
 replaced atomically (temp file + rename), so a copy taken while the server runs
 contains no half-written file, but files can be from slightly different moments.
@@ -374,6 +374,14 @@ These are in the shared GameServer code and data, so the solo build has them too
   in `GameServerInfo - Event.dat`). The Bingo draws every day at 22:22 and the
   winner gets a pack of Boxes of Kundun, one each from +1 to +5
   (`src/server/Data/EventItemBag/036 - Golden Archer Bingo.txt`).
+- Guilds: the data server answers the guild requests (upstream dropped them,
+  so nobody could create a guild). A level 100 character creates one at the
+  Guild Master (Captain Lorence in Lorencia); members join, leave, use the
+  guild chat (`@message`) and the master's notice (`@>message`), and the
+  master disbands it. Every guild (name, mark, notice, score, master and
+  members) is kept in `guilds.dat` in the saves folder, so characters get
+  their guild back after a restart; a deleted character leaves its guild, and
+  a deleted master disbands it.
 - No two events overlap (upstream ran Death King and the Golden invasion
   together at 14:50 and 14:58). Even hours: Blood Castle at :00 (entry from
   :55, players out at :09), the Golden invasion at :15 (warning from :10, gone

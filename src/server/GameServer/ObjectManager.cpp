@@ -656,6 +656,16 @@ bool CObjectManager::CharacterGameClose(int aIndex)
 		}
 	}
 
+	// Back at the character list the object keeps no guild: a guild disbanded
+	// meanwhile would leave lpObj->Guild dangling (GDCharacterDeleteSend reads it).
+	lpObj->Guild = 0;
+
+	lpObj->GuildNumber = 0;
+
+	lpObj->GuildStatus = GUILD_STATUS_NONE;
+
+	memset(lpObj->GuildName, 0, sizeof(lpObj->GuildName));
+
 	if (BC_MAP_RANGE(lpObj->Map) != 0)
 	{
 		if (gBloodCastle.GetState(GET_BC_LEVEL(lpObj->Map)) == BC_STATE_START)

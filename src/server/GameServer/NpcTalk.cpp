@@ -198,6 +198,11 @@ void CNpcTalk::NpcWarehouse(LPOBJ lpNpc, LPOBJ lpObj)
 
 void CNpcTalk::NpcGuildMaster(LPOBJ lpNpc, LPOBJ lpObj)
 {
+	if (gServerInfo.m_GuildCreateSwitch == 0)
+	{
+		return;
+	}
+
 	if (lpObj->GuildNumber > 0)
 	{
 		GCChatTargetSend(lpObj, lpNpc->Index, gMessage.GetTextMessage(33, lpObj->Lang));

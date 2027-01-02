@@ -11,6 +11,9 @@
 #include "User.h"
 #include "GoldenArcher.h"
 #include "GoldenArcherBingo.h"
+#include "Guild.h"
+#include "GuildManager.h"
+#include "ServerInfo.h"
 #if SOLO_MULTIPLAYER
 #include "SoloTransport.h"
 #endif
@@ -259,6 +262,8 @@ static const DWORD kItemSerialReserveBlock = 1000;
 static DWORD g_ItemSerialLast = 0;
 static DWORD g_ItemSerialReserved = 0;
 
+#endif
+
 // Golden Archer event data per account: Rena/Stone counts, the lucky number
 // not registered yet, and the registered ones (13 bytes each) after the head.
 static std::string GetArcherFilePath(const char* account)
@@ -340,6 +345,259 @@ static std::vector<std::string> ListArcherAccounts()
 	return out;
 }
 
+// Guilds, all in one file: guilds.dat holds a head (magic, next guild number,
+// count) and one fixed record per guild. Members[0] is always the master. The
+// GameServer only knows the guilds of the characters it has loaded; this file
+// is the list a real DataServer keeps in its database.
+static std::string GetGuildFilePath()
+{
+	return g_SaveDirectory + "/guilds.dat";
+}
+
+#define SOLO_GUILD_FILE_MAGIC 0x31444C47 // "GLD1"
+#define SOLO_GUILD_MAX_COUNT 10000
+
+#pragma pack(push, 1)
+struct SOLO_GUILD_FILE_HEAD
+{
+	DWORD magic;
+	DWORD NextNumber;
+	DWORD count;
+};
+
+struct SOLO_GUILD_MEMBER_DATA
+{
+	char Name[11];
+	BYTE status;
+};
+
+struct SOLO_GUILD_DATA
+{
+	DWORD Number;
+	char Name[9];
+	BYTE Mark[32];
+	char Notice[60];
+	DWORD Score;
+	BYTE count;
+	SOLO_GUILD_MEMBER_DATA Members[MAX_GUILD_MEMBER];
+};
+#pragma pack(pop)
+
+struct SoloGuildList
+{
+	DWORD NextNumber;
+	std::vector<SOLO_GUILD_DATA> guilds;
+};
+
+// Copies a fixed-size, possibly unterminated name field into a terminated one.
+template <size_t N>
+static void CopyGuildText(char (&dst)[N], const char* src, size_t srcSize)
+{
+	std::memset(dst, 0, N);
+	std::memcpy(dst, src, (std::min)(srcSize, N - 1));
+}
+
+static void LoadGuildList(SoloGuildList& list)
+{
+	list.NextNumber = 1;
+	list.guilds.clear();
+	std::ifstream file(GetGuildFilePath(), std::ios::binary);
+	SOLO_GUILD_FILE_HEAD head;
+	if (!file.is_open() || !file.read(reinterpret_cast<char*>(&head), sizeof(head)) || head.magic != SOLO_GUILD_FILE_MAGIC)
+	{
+		return;
+	}
+	list.NextNumber = (head.NextNumber == 0) ? 1 : head.NextNumber;
+	DWORD n = (head.count > SOLO_GUILD_MAX_COUNT) ? SOLO_GUILD_MAX_COUNT : head.count;
+	SOLO_GUILD_DATA guild;
+	for (DWORD i = 0; i < n && file.read(reinterpret_cast<char*>(&guild), sizeof(guild)); ++i)
+	{
+		guild.Name[sizeof(guild.Name) - 1] = 0;
+		guild.Notice[sizeof(guild.Notice) - 1] = 0;
+		guild.count = (guild.count > MAX_GUILD_MEMBER) ? MAX_GUILD_MEMBER : guild.count;
+		for (int m = 0; m < guild.count; ++m)
+		{
+			guild.Members[m].Name[sizeof(guild.Members[m].Name) - 1] = 0;
+		}
+		if (guild.Name[0] == 0 || guild.count == 0)
+		{
+			continue;
+		}
+		list.guilds.push_back(guild);
+		if (guild.Number >= list.NextNumber)
+		{
+			list.NextNumber = guild.Number + 1;
+		}
+	}
+}
+
+static bool SaveGuildList(const SoloGuildList& list)
+{
+	SOLO_GUILD_FILE_HEAD head;
+	head.magic = SOLO_GUILD_FILE_MAGIC;
+	head.NextNumber = list.NextNumber;
+	head.count = (DWORD)list.guilds.size();
+	return WriteSaveFile(GetGuildFilePath(), &head, sizeof(head), list.guilds.data(), list.guilds.size() * sizeof(SOLO_GUILD_DATA));
+}
+
+static SOLO_GUILD_DATA* FindGuild(SoloGuildList& list, const char* name)
+{
+	for (SOLO_GUILD_DATA& guild : list.guilds)
+	{
+		if (_stricmp(guild.Name, name) == 0)
+		{
+			return &guild;
+		}
+	}
+	return nullptr;
+}
+
+// The guild of a character and its slot there (0 = master).
+static SOLO_GUILD_DATA* FindMemberGuild(SoloGuildList& list, const char* name, int* slot)
+{
+	for (SOLO_GUILD_DATA& guild : list.guilds)
+	{
+		for (int m = 0; m < guild.count; ++m)
+		{
+			if (_stricmp(guild.Members[m].Name, name) == 0)
+			{
+				if (slot != nullptr)
+				{
+					*slot = m;
+				}
+				return &guild;
+			}
+		}
+	}
+	return nullptr;
+}
+
+static void RemoveGuildMember(SOLO_GUILD_DATA& guild, int slot)
+{
+	for (int m = slot; m < guild.count - 1; ++m)
+	{
+		guild.Members[m] = guild.Members[m + 1];
+	}
+	guild.count--;
+	std::memset(&guild.Members[guild.count], 0, sizeof(guild.Members[guild.count]));
+}
+
+static void RemoveGuild(SoloGuildList& list, const SOLO_GUILD_DATA* guild)
+{
+	list.guilds.erase(list.guilds.begin() + (guild - list.guilds.data()));
+}
+
+// Server code of a member in game, -1 when offline (what the guild list shows).
+static WORD GuildMemberServer(const char* name)
+{
+	for (int n = OBJECT_START_USER; n < MAX_OBJECT; ++n)
+	{
+		if (gObjIsConnectedGP(n) != 0 && _stricmp(gObj[n].Name, name) == 0)
+		{
+			return (WORD)gServerInfo.m_ServerCode;
+		}
+	}
+	return (WORD)-1;
+}
+
+// What a DataServer sends when a member enters the game: the whole guild
+// (C2:07:09, the GameServer adds it if it did not have it) and then the member
+// itself (C1:07:05, which ties the character to it and draws the mark).
+static void SendGuildMemberInfo(const SOLO_GUILD_DATA& guild, int slot)
+{
+	size_t size = sizeof(SDHP_GUILD_INFO_RECV) + guild.count * sizeof(SDHP_GUILD_MEMBER_INFO);
+	std::vector<BYTE> buf(size, 0);
+	auto* pInfo = reinterpret_cast<SDHP_GUILD_INFO_RECV*>(buf.data());
+	pInfo->header.set(0x07, 0x09, (WORD)size);
+	pInfo->GuildNumber = guild.Number;
+	std::memcpy(pInfo->GuildName, guild.Name, sizeof(pInfo->GuildName));
+	std::memcpy(pInfo->GuildMaster, guild.Members[0].Name, sizeof(pInfo->GuildMaster));
+	std::memcpy(pInfo->Mark, guild.Mark, sizeof(pInfo->Mark));
+	std::memcpy(pInfo->Notice, guild.Notice, sizeof(pInfo->Notice));
+	pInfo->score = guild.Score;
+	pInfo->count = guild.count;
+	auto* lpList = reinterpret_cast<SDHP_GUILD_MEMBER_INFO*>(buf.data() + sizeof(SDHP_GUILD_INFO_RECV));
+	for (int m = 0; m < guild.count; ++m)
+	{
+		std::memcpy(lpList[m].Name, guild.Members[m].Name, sizeof(lpList[m].Name));
+		lpList[m].status = guild.Members[m].status;
+		lpList[m].server = GuildMemberServer(guild.Members[m].Name);
+	}
+	gGuild.DGGuildInfoRecv(pInfo);
+
+	SDHP_GUILD_MEMBER_INFO_RECV pMsg;
+	std::memset(&pMsg, 0, sizeof(pMsg));
+	pMsg.header.set(0x07, 0x05, sizeof(pMsg));
+	std::memcpy(pMsg.GuildName, guild.Name, sizeof(pMsg.GuildName));
+	std::memcpy(pMsg.Name, guild.Members[slot].Name, sizeof(pMsg.Name));
+	pMsg.status = guild.Members[slot].status;
+	pMsg.server = (WORD)gServerInfo.m_ServerCode;
+	gGuild.DGGuildMemberInfoRecv(&pMsg);
+}
+
+// A deleted character leaves its guild; a deleted master takes the guild with
+// it. The GameServer is told with flag 0 (nobody asked), so the members in game
+// lose the guild as they would on a disband.
+static void DropCharacterGuild(int index, const char* name)
+{
+	SoloGuildList list;
+	LoadGuildList(list);
+	int slot = -1;
+	SOLO_GUILD_DATA* guild = FindMemberGuild(list, name, &slot);
+	if (guild == nullptr)
+	{
+		return;
+	}
+
+	char GuildName[9];
+	char Member[11];
+	CopyGuildText(GuildName, guild->Name, sizeof(guild->Name));
+	CopyGuildText(Member, guild->Members[slot].Name, sizeof(guild->Members[slot].Name));
+	bool master = (slot == 0);
+	if (master)
+	{
+		RemoveGuild(list, guild);
+	}
+	else
+	{
+		RemoveGuildMember(*guild, slot);
+	}
+	if (!SaveGuildList(list))
+	{
+		LogAdd(LOG_RED, "[SoloDataServer] Could not drop deleted character %s from guild %s", Member, GuildName);
+		return;
+	}
+	if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+
+	if (master)
+	{
+		SDHP_GUILD_DELETE_RECV pMsg;
+		std::memset(&pMsg, 0, sizeof(pMsg));
+		pMsg.header.set(0x07, 0x01, sizeof(pMsg));
+		pMsg.result = 1;
+		pMsg.flag = 0;
+		pMsg.index = (WORD)index;
+		std::memcpy(pMsg.GuildName, GuildName, sizeof(pMsg.GuildName));
+		std::memcpy(pMsg.Name, Member, sizeof(pMsg.Name));
+		LogAdd(LOG_BLUE, "[SoloDataServer] Guild %s disbanded: its master %s was deleted", GuildName, Member);
+		gGuild.DGGuildDeleteRecv(&pMsg);
+	}
+	else
+	{
+		SDHP_GUILD_MEMBER_DELETE_RECV pMsg;
+		std::memset(&pMsg, 0, sizeof(pMsg));
+		pMsg.header.set(0x07, 0x04, sizeof(pMsg));
+		pMsg.result = 1;
+		pMsg.flag = 0;
+		pMsg.index = (WORD)index;
+		std::memcpy(pMsg.GuildName, GuildName, sizeof(pMsg.GuildName));
+		std::memcpy(pMsg.Name, Member, sizeof(pMsg.Name));
+		LogAdd(LOG_BLUE, "[SoloDataServer] Deleted character %s left guild %s", Member, GuildName);
+		gGuild.DGGuildMemberDeleteRecv(&pMsg);
+	}
+}
+
+#if SOLO_MULTIPLAYER
 static std::string GetItemSerialFilePath()
 {
 	return g_SaveDirectory + "/item_serial.dat";
@@ -850,6 +1108,7 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 							fs::remove(GetOptionFilePath(lpSend->name), ec);
 							LogAdd(LOG_BLUE, "[SoloDataServer] Character deleted: %s", lpSend->name);
 							if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+							DropCharacterGuild(lpSend->index, lpSend->name);
 						}
 						else
 						{
@@ -863,6 +1122,7 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 						fs::remove(GetOptionFilePath(lpSend->name), ec);
 						LogAdd(LOG_BLUE, "[SoloDataServer] Character deleted: %s", lpSend->name);
 						if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+						DropCharacterGuild(lpSend->index, lpSend->name);
 #endif
 					}
 
@@ -1505,6 +1765,287 @@ void SoloDataServer_ProcessPacket(BYTE* lpMsg, int size)
 
 					LogAdd(LOG_BLUE, "[SoloDataServer] Processing /grandreset for [%s][%s]", lpSend->account, lpSend->name);
 					gCommandManager.DGCommandGrandResetRecv(&pRecv);
+					break;
+				}
+			}
+			break;
+		}
+
+		case 0x07: // Guilds (Guild.cpp). There is one GameServer, so what a
+		{          // DataServer sends to every server goes back to this one.
+			switch (subhead)
+			{
+				case 0x00: // Create
+				{
+					auto* lpSend = reinterpret_cast<SDHP_GUILD_CREATE_SEND*>(lpMsg);
+					char GuildName[9];
+					char Master[11];
+					CopyGuildText(GuildName, lpSend->GuildName, sizeof(lpSend->GuildName));
+					CopyGuildText(Master, lpSend->Name, sizeof(lpSend->Name));
+
+					SoloGuildList list;
+					LoadGuildList(list);
+					SDHP_GUILD_CREATE_RECV pRecv;
+					std::memset(&pRecv, 0, sizeof(pRecv));
+					pRecv.header.set(0x07, 0x00, sizeof(pRecv));
+					pRecv.result = 0; // the client says the name is taken
+					pRecv.flag = 1;
+					pRecv.index = lpSend->index;
+					std::memcpy(pRecv.GuildName, GuildName, sizeof(pRecv.GuildName));
+					std::memcpy(pRecv.Name, Master, sizeof(pRecv.Name));
+					std::memcpy(pRecv.Mark, lpSend->Mark, sizeof(pRecv.Mark));
+
+					if (GuildName[0] == 0 || Master[0] == 0 || FindGuild(list, GuildName) != nullptr)
+					{
+						LogAdd(LOG_RED, "[SoloDataServer] Guild create refused: %s exists or is empty", GuildName);
+					}
+					else if (FindMemberGuild(list, Master, nullptr) != nullptr)
+					{
+						LogAdd(LOG_RED, "[SoloDataServer] Guild create refused: %s is already in a guild", Master);
+					}
+					else if (list.guilds.size() < SOLO_GUILD_MAX_COUNT && list.NextNumber <= 0xFFFF)
+					{
+						// The number is also the viewport guild key, a WORD on the wire.
+						SOLO_GUILD_DATA guild;
+						std::memset(&guild, 0, sizeof(guild));
+						guild.Number = list.NextNumber++;
+						std::memcpy(guild.Name, GuildName, sizeof(guild.Name));
+						std::memcpy(guild.Mark, lpSend->Mark, sizeof(guild.Mark));
+						guild.count = 1;
+						std::memcpy(guild.Members[0].Name, Master, sizeof(guild.Members[0].Name));
+						guild.Members[0].status = GUILD_STATUS_MASTER;
+						list.guilds.push_back(guild);
+						if (SaveGuildList(list))
+						{
+							pRecv.result = 1;
+							pRecv.GuildNumber = guild.Number;
+							LogAdd(LOG_GREEN, "[SoloDataServer] Guild %s (%d) created by %s", GuildName, guild.Number, Master);
+							if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+						}
+					}
+
+					gGuild.DGGuildCreateRecv(&pRecv);
+					if (pRecv.result == 1)
+					{
+						// The created guild holds the master only by name: the
+						// member info adds him as its first member in game.
+						SOLO_GUILD_DATA* guild = FindGuild(list, GuildName);
+						if (guild != nullptr)
+						{
+							SendGuildMemberInfo(*guild, 0);
+						}
+					}
+					break;
+				}
+
+				case 0x01: // Delete (only the master disbands)
+				{
+					auto* lpSend = reinterpret_cast<SDHP_GUILD_DELETE_SEND*>(lpMsg);
+					char GuildName[9];
+					char Name[11];
+					CopyGuildText(GuildName, lpSend->GuildName, sizeof(lpSend->GuildName));
+					CopyGuildText(Name, lpSend->Name, sizeof(lpSend->Name));
+
+					SoloGuildList list;
+					LoadGuildList(list);
+					SDHP_GUILD_DELETE_RECV pRecv;
+					std::memset(&pRecv, 0, sizeof(pRecv));
+					pRecv.header.set(0x07, 0x01, sizeof(pRecv));
+					pRecv.result = 0;
+					pRecv.flag = 1;
+					pRecv.index = lpSend->index;
+					std::memcpy(pRecv.GuildName, GuildName, sizeof(pRecv.GuildName));
+					std::memcpy(pRecv.Name, Name, sizeof(pRecv.Name));
+
+					SOLO_GUILD_DATA* guild = FindGuild(list, GuildName);
+					if (guild != nullptr && _stricmp(guild->Members[0].Name, Name) == 0)
+					{
+						std::memcpy(pRecv.GuildName, guild->Name, sizeof(pRecv.GuildName));
+						RemoveGuild(list, guild);
+						if (SaveGuildList(list))
+						{
+							pRecv.result = 1;
+							LogAdd(LOG_BLUE, "[SoloDataServer] Guild %s disbanded by %s", GuildName, Name);
+							if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+						}
+					}
+
+					gGuild.DGGuildDeleteRecv(&pRecv);
+					break;
+				}
+
+				case 0x02: // Member left the game (no storage change)
+				{
+					auto* lpSend = reinterpret_cast<SDHP_GUILD_MEMBER_DISCONNECT_SEND*>(lpMsg);
+					SDHP_GUILD_MEMBER_DISCONNECT_RECV pRecv;
+					std::memset(&pRecv, 0, sizeof(pRecv));
+					pRecv.header.set(0x07, 0x02, sizeof(pRecv));
+					CopyGuildText(pRecv.GuildName, lpSend->GuildName, sizeof(lpSend->GuildName));
+					CopyGuildText(pRecv.Name, lpSend->Name, sizeof(lpSend->Name));
+					gGuild.DGGuildMemberDisconnectRecv(&pRecv);
+					break;
+				}
+
+				case 0x03: // Member join (the master accepted)
+				{
+					auto* lpSend = reinterpret_cast<SDHP_GUILD_MEMBER_JOIN_SEND*>(lpMsg);
+					char GuildName[9];
+					char Name[11];
+					CopyGuildText(GuildName, lpSend->GuildName, sizeof(lpSend->GuildName));
+					CopyGuildText(Name, lpSend->Name, sizeof(lpSend->Name));
+
+					SoloGuildList list;
+					LoadGuildList(list);
+					SDHP_GUILD_MEMBER_JOIN_RECV pRecv;
+					std::memset(&pRecv, 0, sizeof(pRecv));
+					pRecv.header.set(0x07, 0x03, sizeof(pRecv));
+					pRecv.result = 0;
+					pRecv.flag = 1;
+					pRecv.index = lpSend->index;
+					std::memcpy(pRecv.GuildName, GuildName, sizeof(pRecv.GuildName));
+					std::memcpy(pRecv.Name, Name, sizeof(pRecv.Name));
+					pRecv.server = (WORD)gServerInfo.m_ServerCode;
+
+					SOLO_GUILD_DATA* guild = FindGuild(list, GuildName);
+					if (guild == nullptr || Name[0] == 0)
+					{
+						pRecv.result = 0;
+					}
+					else if (FindMemberGuild(list, Name, nullptr) != nullptr)
+					{
+						pRecv.result = 5; // already in a guild
+					}
+					else if (guild->count >= MAX_GUILD_MEMBER)
+					{
+						pRecv.result = 2; // guild full
+					}
+					else
+					{
+						std::memcpy(pRecv.GuildName, guild->Name, sizeof(pRecv.GuildName));
+						std::memcpy(guild->Members[guild->count].Name, Name, sizeof(guild->Members[guild->count].Name));
+						guild->Members[guild->count].status = GUILD_STATUS_MEMBER;
+						guild->count++;
+						if (SaveGuildList(list))
+						{
+							pRecv.result = 1;
+							LogAdd(LOG_BLUE, "[SoloDataServer] %s joined guild %s", Name, GuildName);
+							if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+						}
+					}
+
+					gGuild.DGGuildMemberJoinRecv(&pRecv);
+					break;
+				}
+
+				case 0x04: // Member leaves or is sent off (not the master)
+				{
+					auto* lpSend = reinterpret_cast<SDHP_GUILD_MEMBER_DELETE_SEND*>(lpMsg);
+					char GuildName[9];
+					char Name[11];
+					CopyGuildText(GuildName, lpSend->GuildName, sizeof(lpSend->GuildName));
+					CopyGuildText(Name, lpSend->Name, sizeof(lpSend->Name));
+
+					SoloGuildList list;
+					LoadGuildList(list);
+					SDHP_GUILD_MEMBER_DELETE_RECV pRecv;
+					std::memset(&pRecv, 0, sizeof(pRecv));
+					pRecv.header.set(0x07, 0x04, sizeof(pRecv));
+					pRecv.result = 0;
+					pRecv.flag = 1;
+					pRecv.index = lpSend->index;
+					std::memcpy(pRecv.GuildName, GuildName, sizeof(pRecv.GuildName));
+					std::memcpy(pRecv.Name, Name, sizeof(pRecv.Name));
+
+					int slot = -1;
+					SOLO_GUILD_DATA* guild = FindMemberGuild(list, Name, &slot);
+					if (guild != nullptr && slot > 0 && _stricmp(guild->Name, GuildName) == 0)
+					{
+						std::memcpy(pRecv.GuildName, guild->Name, sizeof(pRecv.GuildName));
+						std::memcpy(pRecv.Name, guild->Members[slot].Name, sizeof(pRecv.Name));
+						RemoveGuildMember(*guild, slot);
+						if (SaveGuildList(list))
+						{
+							pRecv.result = 1;
+							LogAdd(LOG_BLUE, "[SoloDataServer] %s left guild %s", Name, GuildName);
+							if (g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+						}
+					}
+
+					gGuild.DGGuildMemberDeleteRecv(&pRecv);
+					break;
+				}
+
+				case 0x05: // Member info, on every character load
+				{
+					auto* lpSend = reinterpret_cast<SDHP_GUILD_MEMBER_GET_INFO_SEND*>(lpMsg);
+					char Name[11];
+					CopyGuildText(Name, lpSend->Name, sizeof(lpSend->Name));
+
+					SoloGuildList list;
+					LoadGuildList(list);
+					int slot = -1;
+					SOLO_GUILD_DATA* guild = FindMemberGuild(list, Name, &slot);
+					if (guild != nullptr) // not in a guild: a DataServer says nothing
+					{
+						SendGuildMemberInfo(*guild, slot);
+					}
+					break;
+				}
+
+				case 0x06: // Score update (guild war / battle soccer)
+				{
+					auto* lpSend = reinterpret_cast<SDHP_GUILD_SCORE_UPDATE_SEND*>(lpMsg);
+					SDHP_GUILD_SCORE_UPDATE_RECV pRecv;
+					std::memset(&pRecv, 0, sizeof(pRecv));
+					pRecv.header.set(0x07, 0x06, sizeof(pRecv));
+					CopyGuildText(pRecv.GuildName, lpSend->GuildName, sizeof(lpSend->GuildName));
+					pRecv.score = lpSend->score;
+
+					SoloGuildList list;
+					LoadGuildList(list);
+					SOLO_GUILD_DATA* guild = FindGuild(list, pRecv.GuildName);
+					if (guild != nullptr)
+					{
+						guild->Score = lpSend->score;
+						if (SaveGuildList(list) && g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+					}
+
+					gGuild.DGGuildScoreUpdateRecv(&pRecv);
+					break;
+				}
+
+				case 0x07: // Guild chat (@message)
+				{
+					auto* lpSend = reinterpret_cast<SDHP_GUILD_GLOBAL_CHAT_SEND*>(lpMsg);
+					SDHP_GUILD_GLOBAL_CHAT_RECV pRecv;
+					std::memset(&pRecv, 0, sizeof(pRecv));
+					pRecv.header.set(0x07, 0x07, sizeof(pRecv));
+					CopyGuildText(pRecv.GuildName, lpSend->GuildName, sizeof(lpSend->GuildName));
+					std::memcpy(pRecv.Name, lpSend->Name, sizeof(pRecv.Name));
+					std::memcpy(pRecv.message, lpSend->message, sizeof(pRecv.message));
+					gGuild.DGGuildGlobalChatRecv(&pRecv);
+					break;
+				}
+
+				case 0x08: // Guild notice (@>message, master only), shown on every load
+				{
+					auto* lpSend = reinterpret_cast<SDHP_GUILD_GLOBAL_NOTICE_SEND*>(lpMsg);
+					SDHP_GUILD_GLOBAL_NOTICE_RECV pRecv;
+					std::memset(&pRecv, 0, sizeof(pRecv));
+					pRecv.header.set(0x07, 0x08, sizeof(pRecv));
+					CopyGuildText(pRecv.GuildName, lpSend->GuildName, sizeof(lpSend->GuildName));
+					CopyGuildText(pRecv.message, lpSend->message, sizeof(lpSend->message));
+
+					SoloGuildList list;
+					LoadGuildList(list);
+					SOLO_GUILD_DATA* guild = FindGuild(list, pRecv.GuildName);
+					if (guild != nullptr)
+					{
+						std::memcpy(guild->Notice, pRecv.message, sizeof(guild->Notice));
+						if (SaveGuildList(list) && g_SoloSaveEventCallback) g_SoloSaveEventCallback();
+					}
+
+					gGuild.DGGuildGlobalNoticeRecv(&pRecv);
 					break;
 				}
 			}

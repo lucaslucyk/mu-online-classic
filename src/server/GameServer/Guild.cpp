@@ -98,6 +98,18 @@ void CGuild::CGGuildCreateRecv(PMSG_GUILD_CREATE_RECV* lpMsg, int aIndex)
 
 	memcpy(GuildName, lpMsg->GuildName, sizeof(lpMsg->GuildName));
 
+	// The same requirements as the Guild Master (NpcTalk.cpp): nothing stops a
+	// client from sending this packet without talking to him.
+	if (gServerInfo.m_GuildCreateSwitch == 0 || lpObj->GuildNumber > 0 || lpObj->Level < gServerInfo.m_GuildCreateMinLevel || lpObj->Reset < gServerInfo.m_GuildCreateMinReset)
+	{
+		if (lpObj->Interface.use != 0 && lpObj->Interface.type == INTERFACE_GUILD_CREATE)
+		{
+			lpObj->Interface.use = 0;
+		}
+
+		return;
+	}
+
 	if (strlen(GuildName) < 2 || strlen(GuildName) > 8)
 	{
 		this->GCGuildCreateResultSend(aIndex, 2);
