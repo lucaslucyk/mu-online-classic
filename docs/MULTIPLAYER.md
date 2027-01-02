@@ -424,6 +424,12 @@ These are in the shared GameServer code and data, so the solo build has them too
   box; not the Archangel weapons (upstream had the Divine Staff of Archangel
   in the +1 box) nor what does not drop (`EventItemBag/008` to `012`;
   `gateway/test/kundun-box-data.test.cjs`).
+- Monster spots are packed for the DK and Elf area skills: the monsters of
+  every spot box up to 40x40 (Lorencia, Dungeon, Devias, Lost Tower, Stadium,
+  Atlans, Tarkan, Icarus) wander 2 tiles at most from where they spawned
+  (Radio column of `Monster/MonsterSetBase.txt` section 1, upstream 10 to 30).
+  Chasing a player is not limited, and the fields that cover a whole part of a
+  map keep their wide roam (`gateway/test/spot-data.test.cjs`).
 - Mana Shield cuts 10% + Agility/500 + Energy/2000 of every hit, up to 66%,
   so it keeps growing with the caster's stats up to about 28k Agility (or 20k
   Agility and 32k Energy); upstream divided by 50 and 200 with a 50% cap, which
