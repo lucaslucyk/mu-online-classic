@@ -251,7 +251,7 @@ test('guilds: create, join, restart, leave, disband, character delete (node buil
         assert.equal(readGuilds(saveDir).guilds[0].notice, 'Meet at Lorencia');
     });
 
-    assert.equal(srv.M._SoloServer_SaveAll(), 0);
+    assert.equal(srv.M._SoloServer_SaveAll(), 2, "both characters flushed");
 
     await t.test('after a restart both characters get their guild back', async () => {
         const srv2 = await startServer({ dataDir, saveDir, logDir, difficulty: 1 });
