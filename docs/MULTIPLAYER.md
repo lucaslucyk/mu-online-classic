@@ -420,6 +420,11 @@ These are in the shared GameServer code and data, so the solo build has them too
   box; not the Archangel weapons (upstream had the Divine Staff of Archangel
   in the +1 box) nor what does not drop (`EventItemBag/008` to `012`;
   `gateway/test/kundun-box-data.test.cjs`).
+- Mana Shield cuts 10% + Agility/500 + Energy/2000 of every hit, up to 66%,
+  so it keeps growing with the caster's stats up to about 28k Agility (or 20k
+  Agility and 32k Energy); upstream divided by 50 and 200 with a 50% cap, which
+  2000 Agility already reached (`GameServerInfo - Skill.dat`, read by
+  `CSkillManager::SkillManaShield`; `gateway/test/skill-data.test.cjs`).
   The golden monsters stay after the 10 minutes of the invasion, until
   somebody kills them or the next Golden invasion starts and takes the
   leftovers before its own spawn; a killed one does not come back

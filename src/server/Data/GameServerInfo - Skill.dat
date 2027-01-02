@@ -8,14 +8,14 @@
 ; Time = ManaShieldTime
 ;==================================================
 ManaShieldConstA=10
-ManaShieldConstB=50
-ManaShieldConstC=200
+ManaShieldConstB=500
+ManaShieldConstC=2000
 ManaShieldRateDW=100
 ManaShieldRateDK=100
 ManaShieldRateFE=100
 ManaShieldRateMG=100
 ManaShieldTime=180
-ManaShieldMaxRate=50
+ManaShieldMaxRate=66
 
 ;==================================================
 ; Defense Skill Settings
